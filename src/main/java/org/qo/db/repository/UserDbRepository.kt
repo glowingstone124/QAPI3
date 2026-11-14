@@ -4,6 +4,7 @@ import org.qo.datas.Mapping
 import org.qo.datas.ReactiveDatabase
 import org.qo.orm.UserORM
 import org.springframework.stereotype.Repository
+import java.util.concurrent.ThreadLocalRandom
 
 @Repository
 class UserDbRepository(
@@ -16,6 +17,43 @@ class UserDbRepository(
 	suspend fun readAsync(uid: Long): Mapping.Users? = userORM.readAsync(uid)
 
 	suspend fun createAsync(user: Mapping.Users): Long = userORM.createAsync(user)
+
+	suspend fun createTaAsync(user: Mapping.Users): Boolean = userORM.createTaAsync(user)
+
+	suspend fun allocateSyntheticTaUidAsync(): Long {
+		repeat(32) {
+			val candidate = -ThreadLocalRandom.current().nextLong(1_000_000L, 9_000_000_000_000L)
+			if (readAsync(candidate) == null) {
+				return candidate
+			}
+		}
+		throw IllegalStateException("Failed to allocate unique synthetic TA uid")
+	}
+
+	suspend fun upgradeTaAccountAsync(
+		username: String,
+		oldUid: Long,
+		newQq: Long,
+		minimumPlaytimeMinutes: Int,
+	): Boolean {
+		if (oldUid >= 0L || newQq <= 0L) return false
+		val current = readAsync(username) ?: return false
+		if (!current.isTaAccount() || current.uid != oldUid || (current.playtime ?: 0) < minimumPlaytimeMinutes) {
+			return false
+		}
+		if (readAsync(newQq) != null) {
+			return false
+		}
+		val updated = database.execute(
+			"UPDATE users SET uid = ?, temp = false, frozen = false WHERE username = ? AND uid = ? AND temp = true AND COALESCE(playtime, 0) >= ?",
+			listOf(newQq, username, oldUid, minimumPlaytimeMinutes),
+		) > 0
+		if (updated) {
+			userORM.invalidateUser(oldUid, username)
+			userORM.invalidateUser(newQq, username)
+		}
+		return updated
+	}
 
 	suspend fun updatePasswordAsync(uid: Long, password: String): Boolean =
 		userORM.updatePasswordAsync(uid, password)

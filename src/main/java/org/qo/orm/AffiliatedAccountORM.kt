@@ -22,7 +22,7 @@ class AffiliatedAccountORM : CrudDao<AffiliatedAccountServices.AffiliatedAccount
 	suspend fun createUsingInviteAsync(item: AffiliatedAccountServices.AffiliatedAccount): Boolean = try {
 		database.inTransaction {
 			val inviteConsumed = database.execute(
-				"UPDATE users SET invite = invite - 1 WHERE username = ? AND invite > 0",
+				"UPDATE users SET invite = invite - 1 WHERE username = ? AND invite > 0 AND COALESCE(temp, false) = false AND uid >= 0",
 				listOf(item.host),
 			) == 1L
 			if (!inviteConsumed) {

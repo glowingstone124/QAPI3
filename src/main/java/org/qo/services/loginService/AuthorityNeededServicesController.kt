@@ -10,6 +10,7 @@ import org.qo.utils.ReturnInterface
 import org.qo.utils.AuthTokens
 import org.qo.services.loginService.IPWhitelistServices.WhitelistReasons
 import org.qo.services.llmServices.KotshiAccountService
+import org.qo.services.taServices.TaRestrictionWebFilter
 import org.qo.orm.UserORM
 import org.qo.utils.SerializeUtils.convertToJsonArray
 import org.springframework.http.HttpHeaders
@@ -87,6 +88,9 @@ class AuthorityNeededServicesController(
 		@RequestHeader(HttpHeaders.AUTHORIZATION, required = false) authorization: String?
 	): ResponseEntity<String> {
 		val resolvedToken = resolveLoginToken(token, authorization) ?: return missingTokenResponse()
+		if (authorityNeededServicesImpl.isTaSession(resolvedToken) == true) {
+			return ri.GeneralHttpHeader(TaRestrictionWebFilter.TA_FORBIDDEN_BODY, HttpStatus.FORBIDDEN)
+		}
 		val snapshot = kotshiAccountService.snapshot(resolvedToken)
 			?: return ri.GeneralHttpHeader("{\"error\":\"Invalid token.\"}", HttpStatus.UNAUTHORIZED)
 		return ri.GeneralHttpHeader(snapshot.toJson())
@@ -99,6 +103,9 @@ class AuthorityNeededServicesController(
 		@RequestBody body: String,
 	): ResponseEntity<String> {
 		val resolvedToken = resolveLoginToken(token, authorization) ?: return missingTokenResponse()
+		if (authorityNeededServicesImpl.isTaSession(resolvedToken) == true) {
+			return ri.GeneralHttpHeader(TaRestrictionWebFilter.TA_FORBIDDEN_BODY, HttpStatus.FORBIDDEN)
+		}
 		val json = runCatching { JsonParser.parseString(body).asJsonObject }.getOrNull()
 		val queryEnabled = (json?.get("kotshi_query_enabled") ?: json?.get("query_enabled"))
 			?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isBoolean }
@@ -263,6 +270,9 @@ class AuthorityNeededServicesController(
 		@RequestHeader(HttpHeaders.AUTHORIZATION, required = false) authorization: String?
 	): ResponseEntity<String> {
 		val resolvedToken = resolveLoginToken(token, authorization) ?: return missingTokenResponse()
+		if (authorityNeededServicesImpl.isTaSession(resolvedToken) == true) {
+			return ri.GeneralHttpHeader(TaRestrictionWebFilter.TA_FORBIDDEN_BODY, HttpStatus.FORBIDDEN)
+		}
 		return ri.GeneralHttpHeader(affiliatedAccountServices.getAffiliatedAccount(resolvedToken).convertToJsonArray().toString())
 	}
 
@@ -273,6 +283,9 @@ class AuthorityNeededServicesController(
 		@RequestBody body: String
 	): ResponseEntity<String> {
 		val resolvedToken = resolveLoginToken(token, authorization) ?: return missingTokenResponse()
+		if (authorityNeededServicesImpl.isTaSession(resolvedToken) == true) {
+			return ri.GeneralHttpHeader(TaRestrictionWebFilter.TA_FORBIDDEN_BODY, HttpStatus.FORBIDDEN)
+		}
 		return ri.GeneralHttpHeader(affiliatedAccountServices.addAffiliatedAccount(resolvedToken, body).toHumanReadableJson())
 	}
 
@@ -283,6 +296,9 @@ class AuthorityNeededServicesController(
 		@RequestParam name: String
 	): ResponseEntity<String> {
 		val resolvedToken = resolveLoginToken(token, authorization) ?: return missingTokenResponse()
+		if (authorityNeededServicesImpl.isTaSession(resolvedToken) == true) {
+			return ri.GeneralHttpHeader(TaRestrictionWebFilter.TA_FORBIDDEN_BODY, HttpStatus.FORBIDDEN)
+		}
 		return ri.GeneralHttpHeader(
 			affiliatedAccountServices.removeAffiliatedAccount(resolvedToken, name).toHumanReadableJson()
 		)

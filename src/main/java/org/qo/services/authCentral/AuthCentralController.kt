@@ -46,6 +46,7 @@ class AuthCentralController(
 			TicketGrantResult.Unauthorized -> grantFailure(HttpStatus.UNAUTHORIZED, "未提供有效凭据或当前会话已失效，请重新登录")
 			TicketGrantResult.MissingService -> grantFailure(HttpStatus.BAD_REQUEST, "缺少 service 参数")
 			TicketGrantResult.UntrustedService -> grantFailure(HttpStatus.BAD_REQUEST, "未受信任的重定向服务地址")
+			TicketGrantResult.TaRestricted -> grantFailure(HttpStatus.FORBIDDEN, "Kotshi AI 面向 QO 本体正式成员开放，欢迎在 Thulium 游玩满 3 小时后绑定 QQ 加入 QO 本体解锁使用")
 		}
 	}
 
@@ -114,6 +115,7 @@ class AuthCentralController(
 			ServiceValidateResult.InvalidClientId -> validationFailure(HttpStatus.BAD_REQUEST, "INVALID_CLIENT_ID", "clientId 必须是 game、qcommunity 或 qmod")
 			ServiceValidateResult.InvalidTicket -> validationFailure(HttpStatus.UNAUTHORIZED, "INVALID_TICKET", "票据无效、已过期或与目标服务不匹配")
 			ServiceValidateResult.AccountFrozen -> validationFailure(HttpStatus.FORBIDDEN, "ACCOUNT_FROZEN", "绑定的 QO 账号已被冻结")
+			ServiceValidateResult.TaRestricted -> validationFailure(HttpStatus.FORBIDDEN, "TA_RESTRICTED", "Kotshi AI 面向 QO 本体正式成员开放，欢迎加入 QO 本体解锁完整体验")
 		}
 	}
 

@@ -76,7 +76,21 @@ class PlayerCardCustomizationImpl @Autowired constructor(
 		if (precheckResult != null) {
 			return Pair(false, "User not exist!")
 		}
-		val profileDetailClazz = getProfileDetailWithGivenNameAsync(accountName!!)
+		val profileDetailClazz = getProfileDetailWithGivenNameAsync(accountName!!) ?: run {
+			val profileUuid = userORM.getProfileWithUserAsync(accountName).takeIf { it.isNotBlank() }
+				?: return Pair(false, "Profile not found")
+			val defaultProfile = Mapping.CardProfile(
+				uuid = profileUuid,
+				cardId = 1,
+				statistic1 = 0,
+				statistic2 = 0,
+				statistic3 = 0,
+				avatar = "default",
+				owned = "1,2,3,4,5,6,7,8",
+			)
+			cardProfileOrm.createAsync(defaultProfile)
+			defaultProfile
+		}
 
 		val modifiedCardId = cardInfo.cardId?.let { cardId ->
 			getPlayerCardListAsync(accountName).find { it.toLong() == cardId }
@@ -94,7 +108,7 @@ class PlayerCardCustomizationImpl @Autowired constructor(
 			statistic2 = st2,
 			statistic3 = st3,
 			avatar = avatar,
-			uuid = profileDetailClazz!!.uuid,
+			uuid = profileDetailClazz.uuid,
 			owned = profileDetailClazz.owned,
 		)
 		cardProfileOrm.updateAsync(modifiedClazz)

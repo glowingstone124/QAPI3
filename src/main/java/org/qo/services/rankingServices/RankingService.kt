@@ -12,18 +12,19 @@ class RankingService(
 ) {
 	private val gson = Gson()
 
-	suspend fun download(kind: RankingKind, limit: Int = DEFAULT_LIMIT): String {
-		return gson.toJson(store.read(kind, normalizeLimit(limit)))
+	suspend fun download(kind: RankingKind, limit: Int = DEFAULT_LIMIT, scope: RankingScope = RankingScope.MAIN): String {
+		return gson.toJson(store.read(kind, normalizeLimit(limit), scope))
 	}
 
-	suspend fun leaderboards(limit: Int = DEFAULT_LIMIT): JsonObject {
+	suspend fun leaderboards(limit: Int = DEFAULT_LIMIT, scope: RankingScope = RankingScope.MAIN): JsonObject {
 		val normalizedLimit = normalizeLimit(limit)
 		return JsonObject().apply {
 			addProperty("generatedAt", System.currentTimeMillis())
+			addProperty("server", scope.id)
 			add("rankings", JsonObject().apply {
 				RankingKind.entries.forEach { kind ->
 					add(kind.id, JsonArray().apply {
-						store.read(kind, normalizedLimit).entries.forEachIndexed { index, entry ->
+						store.read(kind, normalizedLimit, scope).entries.forEachIndexed { index, entry ->
 							add(JsonObject().apply {
 								addProperty("rank", index + 1)
 								addProperty("name", entry.key)
@@ -37,11 +38,12 @@ class RankingService(
 		}
 	}
 
-	suspend fun upload(kind: RankingKind, body: String): JsonObject {
+	suspend fun upload(kind: RankingKind, body: String, scope: RankingScope = RankingScope.MAIN): JsonObject {
 		val delta = parseBody(body)
-		val updated = store.increment(kind, delta)
+		val updated = store.increment(kind, delta, scope)
 		return JsonObject().apply {
 			addProperty("code", 0)
+			addProperty("server", scope.id)
 			addProperty("updated", updated)
 		}
 	}
@@ -69,6 +71,20 @@ class RankingService(
 interface RankingStore {
 	suspend fun read(kind: RankingKind, limit: Int): Map<String, Long>
 	suspend fun increment(kind: RankingKind, delta: Map<String, Long>): Int
+	suspend fun read(kind: RankingKind, limit: Int, scope: RankingScope): Map<String, Long> = read(kind, limit)
+	suspend fun increment(kind: RankingKind, delta: Map<String, Long>, scope: RankingScope): Int = increment(kind, delta)
+}
+
+enum class RankingScope(val id: String) {
+	MAIN("main"),
+	THULIUM("thulium");
+
+	companion object {
+		fun fromParam(raw: String?): RankingScope = when (raw?.trim()?.lowercase()) {
+			"thulium", "ta", "5" -> THULIUM
+			else -> MAIN
+		}
+	}
 }
 
 enum class RankingKind(val id: String, val columnName: String, val unit: String) {

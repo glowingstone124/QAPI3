@@ -117,9 +117,18 @@ class LLMServices(
 		client.close()
 	}
 
+	suspend fun isTaToken(token: String): Boolean? {
+		if (nodes.isTaNodeToken(token)) return true
+		val (identity, errorCode) = login.validate(token)
+		if (errorCode != 0 || identity.isNullOrBlank() || identity.startsWith(QqLoginService.GUEST_PREFIX)) {
+			return false
+		}
+		return userORM.readAsync(identity)?.isTaAccount() == true
+	}
+
 	suspend fun authenticate(token: String): Mapping.Users? {
 		val (user, ok) = authorityNeededServicesImpl.internalAuthorityCheck(token)
-		if (!ok || user == null || user.frozen == true) {
+		if (!ok || user == null || user.frozen == true || user.isTaAccount()) {
 			return null
 		}
 		return user
@@ -144,7 +153,7 @@ class LLMServices(
 			)
 		}
 		val account = userORM.readAsync(identity) ?: return null
-		if (account.frozen == true) return null
+		if (account.frozen == true || account.isTaAccount()) return null
 		return LLMPrincipal(
 			qqUid = account.uid,
 			displayName = account.username,

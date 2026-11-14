@@ -39,6 +39,7 @@ class GetServerStatusTool(
 	private fun serverIdFromName(name: String?): Int? = when (name?.trim()?.lowercase().orEmpty()) {
 		"survival", "生存", "生存服" -> 1
 		"creative", "创造", "创造服" -> 4
+		"thulium", "ta", "thulium服" -> 5
 		else -> null
 	}
 }

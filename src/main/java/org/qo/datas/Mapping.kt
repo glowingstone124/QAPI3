@@ -35,6 +35,7 @@ class Mapping {
 		val damage: Long? = 0,
 		val last_login: Long? = null,
 	) {
+		fun isTaAccount(): Boolean = (temp == true) || uid < 0L
 		override fun equals(other: Any?): Boolean {
 			if (this === other) return true
 			if (other !is Users) return false

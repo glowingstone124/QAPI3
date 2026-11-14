@@ -1,7 +1,9 @@
 package org.qo.services.loginService
 
 import com.google.gson.Gson
+import com.google.gson.JsonNull
 import com.google.gson.JsonObject
+import org.qo.utils.UserProcess
 import org.qo.datas.Mapping
 import org.qo.datas.Nodes
 import org.qo.datas.ReactiveDatabase
@@ -103,13 +105,22 @@ class AuthorityNeededServicesImpl @Autowired constructor(
 			return precheckResult
 		}
 		val userInfo = userORM.readAsync(accountName!!)
+		val isTa = userInfo!!.isTaAccount()
 		val returnObject = JsonObject().apply {
 			addProperty("username", accountName)
-			addProperty("uid", userInfo!!.uid)
+			if (isTa) {
+				add("uid", JsonNull.INSTANCE)
+			} else {
+				addProperty("uid", userInfo.uid)
+			}
 			addProperty("playtime", userInfo.playtime)
 			addProperty("profile_id", userInfo.profile_id)
 			addProperty("invite_cnt", userInfo.invite)
-			addProperty("account_type", "qo")
+			addProperty("account_type", if (isTa) "ta" else "qo")
+			addProperty("temp", isTa)
+			if (isTa) {
+				addProperty("required_playtime", UserProcess.TA_UPGRADE_MIN_PLAYTIME_MINUTES)
+			}
 			addProperty("clientId", clientId)
 			addProperty("frozen", userInfo.frozen)
 			add("statistics", playerStatisticsService.getPlayerStatistics(accountName!!).toJson())
@@ -166,6 +177,15 @@ class AuthorityNeededServicesImpl @Autowired constructor(
 		3 -> "Token expired."
 		20 -> "Format error."
 		else -> "Unknown error."
+	}
+
+	suspend fun isTaSession(token: String): Boolean? {
+		if (nodes.isTaNodeToken(token)) return true
+		val (accountName, errorCode) = login.validate(token)
+		if (errorCode != 0 || accountName.isNullOrBlank() || accountName.startsWith(QqLoginService.GUEST_PREFIX)) {
+			return false
+		}
+		return userORM.readAsync(accountName)?.isTaAccount() == true
 	}
 
 	suspend fun internalAuthorityCheck(token: String): Pair<Mapping.Users?, Boolean> {

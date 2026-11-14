@@ -25,6 +25,8 @@ class RateLimiter {
 		Rule("/qo/game/qq-login", 30, 60),
 		Rule("/qo/game/login", 100, 60),
 		Rule("/qo/upload/registry", 10, 30),
+		Rule("/qo/ta/register", 10, 30),
+		Rule("/qo/ta/", 200, 60),
 		Rule("/qo/upload/password", 10, 30),
 		Rule("/qo/authorization/auto-login", 20, 30),
 		Rule("/qo/asking/ask", 5, 30),

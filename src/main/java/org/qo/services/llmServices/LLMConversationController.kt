@@ -43,6 +43,12 @@ class LLMConversationController(
 				"""{"error":{"message":"缺少或无效的令牌","type":"invalid_token","code":"invalid_token"}}""",
 				HttpStatus.UNAUTHORIZED
 			)
+		if (llmServices.isTaToken(requestToken) == true) {
+			return jsonResponse(
+				"""{"error":{"message":"Kotshi AI 面向 QO 本体正式成员开放，在 Thulium 游玩满 3 小时并在个人中心绑定 QQ 加入 QO 官方群即可成为正式账号体验。","type":"ta_restricted","code":"ta_restricted"}}""",
+				HttpStatus.FORBIDDEN
+			)
+		}
 		val user = llmServices.authenticateWeb(requestToken)
 			?: return jsonResponse(
 				"""{"error":{"message":"权限验证失败","type":"invalid_token","code":"invalid_token"}}""",

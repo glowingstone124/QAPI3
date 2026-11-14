@@ -44,6 +44,7 @@ import java.nio.file.Path;
 import java.security.NoSuchAlgorithmException;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -59,6 +60,7 @@ public class ApiApplication {
     //public static String status = "no old status found";
     public static int serverAlive;
     public static long PackTime;
+    public static final ConcurrentHashMap<Integer, Integer> serverAliveMap = new ConcurrentHashMap<>();
     public static int requests = 0;
     private final UAUtil ua;
     private final ReturnInterface ri;
@@ -121,46 +123,82 @@ public class ApiApplication {
         return ri.GeneralHttpHeader(returnObj.toString());
     }
 
+    private int resolveServerIdAcceptingTa(String tokenHeader, String authHeader) {
+        String token = AuthTokens.INSTANCE.resolve(tokenHeader, authHeader);
+        if (token == null) return -1;
+        int standardId = nodes.getServerFromToken(token);
+        if (standardId >= 0) return standardId;
+        Integer taId = nodes.getTaServerId(token);
+        return taId != null ? taId : -1;
+    }
+
+    private Mono<Boolean> isTaRequestToken(String tokenHeader, String authHeader, String altTokenHeader) {
+        String resolved = AuthTokens.INSTANCE.resolve(tokenHeader != null ? tokenHeader : altTokenHeader, authHeader);
+        if (resolved == null) return Mono.just(false);
+        if (nodes.isTaNodeToken(resolved)) return Mono.just(true);
+        return userProcess.isTaSession(resolved).onErrorReturn(false);
+    }
+
     @PostMapping("/qo/alive/upload")
-    public ResponseEntity<Void> getAlive(@RequestBody String data, @RequestHeader(value = "Authorization", required = false) String header) {
-        String token = AuthTokens.INSTANCE.resolve(null, header);
-        if (token == null || nodes.getServerFromToken(token) < 0) {
+    public ResponseEntity<Void> getAlive(
+            @RequestBody String data,
+            @RequestHeader(value = "Authorization", required = false) String header,
+            @RequestHeader(value = "Token", required = false) String tokenHeader) {
+        String resolvedToken = AuthTokens.INSTANCE.resolve(tokenHeader, header);
+        int standardServerId = resolvedToken != null ? nodes.getServerFromToken(resolvedToken) : -1;
+        int serverId = resolveServerIdAcceptingTa(tokenHeader, header);
+        if (serverId < 0) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
         JsonObject Heartbeat = JsonParser.parseString(data).getAsJsonObject();
-        PackTime = Heartbeat.get("timestamp").getAsLong();
+        long packTime = Heartbeat.get("timestamp").getAsLong();
         long currentTime = new Date().getTime();
-        if (currentTime - PackTime > 3000) {
-            serverAlive = -1;
+        int computedAlive;
+        if (currentTime - packTime > 3000) {
+            computedAlive = -1;
+        } else {
+            computedAlive = switch (Heartbeat.get("stat").getAsInt()) {
+                case 0 -> 0;
+                case 1 -> 1;
+                default -> -1;
+            };
         }
-        SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss");
-        String uselessthings = sdf.format(new Date(PackTime));
-        switch (Heartbeat.get("stat").getAsInt()) {
-            case 0 -> serverAlive = 0;
-            //Ready
-            case 1 -> {
-                serverAlive = 1;
-
+        serverAliveMap.put(serverId, computedAlive);
+        if (standardServerId >= 0) {
+            PackTime = packTime;
+            serverAlive = computedAlive;
+            if (computedAlive == 1) {
+                SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss");
+                String uselessthings = sdf.format(new Date(PackTime));
                 Logger.log("Server Stopped at " + PackTime, Logger.LogLevel.INFO);
                 Msg.Companion.putSys("服务器停止于" + uselessthings);
             }
-            default -> serverAlive = -1;
         }
         return ResponseEntity.noContent().build();
     }
 
     @GetMapping("/qo/alive/download")
-    public String queryAlive() {
+    public String queryAlive(@RequestParam(required = false) Integer id) {
         JsonObject aliveJSON = new JsonObject();
-        aliveJSON.addProperty("stat", serverAlive);
+        int stat = (id != null) ? serverAliveMap.getOrDefault(id, -1) : serverAlive;
+        aliveJSON.addProperty("stat", stat);
         return aliveJSON.toString();
     }
 
     @PostMapping("/qo/upload/gametimerecord")
-    public Mono<ResponseEntity<Void>> parser(@RequestParam(name = "name") String name, @RequestParam(name = "time") int time,
-                                       @RequestHeader("Token") String token) {
-        if (nodes.getServerFromToken(token) < 0) return Mono.just(ResponseEntity.status(HttpStatus.UNAUTHORIZED).build());
-        return userProcess.handleTime(name, time).thenReturn(ResponseEntity.noContent().build());
+    public Mono<ResponseEntity<Void>> parser(
+            @RequestParam(name = "name") String name,
+            @RequestParam(name = "time") int time,
+            @RequestHeader(value = "Token", required = false) String token,
+            @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization) {
+        String resolved = AuthTokens.INSTANCE.resolve(token, authorization);
+        if (resolved == null) return Mono.just(ResponseEntity.status(HttpStatus.UNAUTHORIZED).build());
+        int standardId = nodes.getServerFromToken(resolved);
+        boolean isTaNode = standardId < 0 && nodes.getTaServerId(resolved) != null;
+        if (standardId < 0 && !isTaNode) {
+            return Mono.just(ResponseEntity.status(HttpStatus.UNAUTHORIZED).build());
+        }
+        return userProcess.handleTime(name, time, isTaNode).thenReturn(ResponseEntity.noContent().build());
     }
 
     @GetMapping("/qo/download/getgametime")
@@ -189,14 +227,20 @@ public class ApiApplication {
     }
 
     @PostMapping("/qo/upload/status")
-    public void handlePost(@RequestBody String data, @RequestHeader("Authorization") String header) {
-        status.upload(data, header);
+    public ResponseEntity<Void> handlePost(@RequestBody String data, @RequestHeader("Authorization") String header) {
+        if (!status.upload(data, header)) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+        return ResponseEntity.ok().build();
     }
 
     @PostMapping("/qo/online")
-    public Mono<ResponseEntity<Void>> handleOnlineRequest(@RequestParam String name, @RequestParam(required = false, defaultValue = "") String ip,
-                                                          @RequestHeader("Token") String token) {
-        if (nodes.getServerFromToken(token) < 0) {
+    public Mono<ResponseEntity<Void>> handleOnlineRequest(
+            @RequestParam String name,
+            @RequestParam(required = false, defaultValue = "") String ip,
+            @RequestHeader(value = "Token", required = false) String token,
+            @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization) {
+        if (resolveServerIdAcceptingTa(token, authorization) < 0) {
             return Mono.just(ResponseEntity.status(HttpStatus.UNAUTHORIZED).build());
         }
         return userProcess.recordPlayerOnline(name, ip)
@@ -204,8 +248,13 @@ public class ApiApplication {
     }
 
     @PostMapping("/qo/offline")
-    public ResponseEntity<Void> handleOffRequest(@RequestParam String name, @RequestHeader("Token") String token) {
-        if (nodes.getServerFromToken(token) < 0) return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+    public ResponseEntity<Void> handleOffRequest(
+            @RequestParam String name,
+            @RequestHeader(value = "Token", required = false) String token,
+            @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization) {
+        if (resolveServerIdAcceptingTa(token, authorization) < 0) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
         handlePlayerOffline(name);
         return ResponseEntity.noContent().build();
     }
@@ -374,14 +423,35 @@ public class ApiApplication {
                 });
     }
 
+    private ResponseEntity<String> taForbiddenResponse() {
+        return ri.GeneralHttpHeader(
+                org.qo.services.taServices.TaRestrictionWebFilter.TA_FORBIDDEN_BODY,
+                HttpStatus.FORBIDDEN
+        );
+    }
+
     @RequestMapping("/qo/download/registry")
-    public Mono<ResponseEntity<String>> GetData(@RequestParam String name) {
-        return userProcess.queryReg(name).map(ri::GeneralHttpHeader);
+    public Mono<ResponseEntity<String>> GetData(
+            @RequestParam String name,
+            @RequestHeader(value = "Token", required = false) String nodeToken,
+            @RequestHeader(value = "token", required = false) String userToken,
+            @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization) {
+        return isTaRequestToken(userToken, authorization, nodeToken)
+                .flatMap(restricted -> restricted
+                        ? Mono.just(taForbiddenResponse())
+                        : userProcess.queryReg(name).map(ri::GeneralHttpHeader));
     }
 
     @GetMapping("/qo/kotshi/player")
-    public Mono<ResponseEntity<String>> queryKotshiPlayer(@RequestParam String name) {
-        return userProcess.queryKotshiReg(name);
+    public Mono<ResponseEntity<String>> queryKotshiPlayer(
+            @RequestParam String name,
+            @RequestHeader(value = "Token", required = false) String nodeToken,
+            @RequestHeader(value = "token", required = false) String userToken,
+            @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization) {
+        return isTaRequestToken(userToken, authorization, nodeToken)
+                .flatMap(restricted -> restricted
+                        ? Mono.just(taForbiddenResponse())
+                        : userProcess.queryKotshiReg(name));
     }
 
     @GetMapping("/qo/webmsg/download")
@@ -394,10 +464,17 @@ public class ApiApplication {
     }
 
     @GetMapping("/qo/download/name")
-    public Mono<ResponseEntity<String>> queryPlayerName(@RequestParam long qq) {
+    public Mono<ResponseEntity<String>> queryPlayerName(
+            @RequestParam long qq,
+            @RequestHeader(value = "Token", required = false) String nodeToken,
+            @RequestHeader(value = "token", required = false) String userToken,
+            @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization) {
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_JSON);
-        return userProcess.queryReg(qq).map(body -> new ResponseEntity<>(body, headers, HttpStatus.OK));
+        return isTaRequestToken(userToken, authorization, nodeToken)
+                .flatMap(restricted -> restricted
+                        ? Mono.just(taForbiddenResponse())
+                        : userProcess.queryReg(qq).map(body -> new ResponseEntity<>(body, headers, HttpStatus.OK)));
     }
 
     @GetMapping("/qo/download/ip")
@@ -428,15 +505,28 @@ public class ApiApplication {
             return Mono.just(new ResponseEntity<>("{\"result\":false,\"code\":\"INVALID_CLIENT_ID\"}", headers, HttpStatus.BAD_REQUEST));
         }
         return userProcess.performLogin(credentials.username(), credentials.password(), credentials.ip(), Boolean.TRUE.equals(credentials.web()), clientId)
-                .map(result -> {
-                    if (result.getFirst() && !Boolean.TRUE.equals(credentials.web())) {
+                .flatMap(result -> {
+                    if (!result.getFirst()) {
+                        JsonObject retObj = new JsonObject();
+                        retObj.addProperty("result", false);
+                        retObj.addProperty("token", (String) null);
+                        retObj.addProperty("clientId", clientId.getId());
+                        return Mono.just(new ResponseEntity<>(retObj.toString(), headers, HttpStatus.OK));
+                    }
+                    if (!Boolean.TRUE.equals(credentials.web())) {
                         recentLoginService.recordSuccessfulLogin(credentials.username(), credentials.ip());
                     }
-                    JsonObject retObj = new JsonObject();
-                    retObj.addProperty("result", result.getFirst());
-                    retObj.addProperty("token", result.getSecond());
-                    retObj.addProperty("clientId", clientId.getId());
-                    return new ResponseEntity<>(retObj.toString(), headers, HttpStatus.OK);
+                    return userProcess.isTaUser(credentials.username())
+                            .onErrorReturn(false)
+                            .map(isTa -> {
+                                JsonObject retObj = new JsonObject();
+                                retObj.addProperty("result", true);
+                                retObj.addProperty("token", result.getSecond());
+                                retObj.addProperty("clientId", clientId.getId());
+                                retObj.addProperty("account_type", Boolean.TRUE.equals(isTa) ? "ta" : "qo");
+                                retObj.addProperty("temp", Boolean.TRUE.equals(isTa));
+                                return new ResponseEntity<>(retObj.toString(), headers, HttpStatus.OK);
+                            });
                 });
     }
 

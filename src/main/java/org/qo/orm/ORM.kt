@@ -50,7 +50,7 @@ class UserORM() : CrudDao<Users> {
 		nameToProfileCache[user.username] = user.profile_id
 	}
 
-	private fun invalidateUser(uid: Long?, username: String?) {
+	fun invalidateUser(uid: Long?, username: String?) {
 		if (uid != null) {
 			userByUidCache.remove(uid)
 			uidToNameCache.remove(uid)?.let { cachedName ->
@@ -242,6 +242,32 @@ class UserORM() : CrudDao<Users> {
 		invalidateUser(user.uid, user.username)
 		UserCountCache.invalidate()
 		return if (result == 1L) user.uid else -1L
+	}
+
+	suspend fun createTaAsync(user: Users): Boolean {
+		require(user.uid < -1L) { "TA account synthetic uid must be < -1" }
+		val result = database.execute(
+			INSERT_USER_SQL,
+			listOf(
+				user.username,
+				user.uid,
+				user.frozen == true,
+				user.remain ?: 3,
+				user.economy ?: 0,
+				user.signed == true,
+				user.playtime ?: 0,
+				user.password,
+				true,
+				user.invite ?: 0,
+				user.profile_id,
+				user.exp_level ?: 0,
+				user.score ?: 0,
+				user.last_login ?: 0L,
+			),
+		)
+		invalidateUser(user.uid, user.username)
+		UserCountCache.invalidate()
+		return result == 1L
 	}
 
 	override fun read(input: Any): Users? = when (input) {

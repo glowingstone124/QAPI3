@@ -14,14 +14,25 @@ import java.security.MessageDigest
 import java.nio.charset.StandardCharsets
 import java.net.URI
 
+enum class AuthLevel {
+    STANDARD,
+    TA
+}
+
 data class Node(
     @SerializedName("name") val name: String,
     @SerializedName("id") val id: Int,
     @SerializedName("role") val role: Role,
-    @SerializedName("token") val token: String
+    @SerializedName("token") val token: String,
+    @SerializedName("level") val level: AuthLevel? = null,
 ) {
+    fun effectiveLevel(): AuthLevel = level ?: if (role == Role.TA) AuthLevel.TA else AuthLevel.STANDARD
+
     fun validate(id: Int, token: String): Boolean {
-        return id == this.id && token == this.token
+        return id == this.id && MessageDigest.isEqual(
+            this.token.toByteArray(StandardCharsets.UTF_8),
+            token.toByteArray(StandardCharsets.UTF_8)
+        )
     }
 }
 
@@ -73,7 +84,8 @@ private const val MAX_MESSAGE_ID_LENGTH = 256
 enum class Role {
     SERVER,
     ROOT_NODE,
-    CHILD_NODE
+    CHILD_NODE,
+    TA
 }
 @Service
 class Nodes {
@@ -92,7 +104,7 @@ class Nodes {
         return try {
             val messageIn = gson.fromJson(input, MessageIn::class.java)
             nodesData.any { node ->
-                if (node.validate(messageIn.from, messageIn.token)) {
+                if (node.effectiveLevel() == AuthLevel.STANDARD && node.validate(messageIn.from, messageIn.token)) {
                     Msg.put(messageIn.doHideToken())
                     true
                 } else {
@@ -105,7 +117,33 @@ class Nodes {
         }
     }
     fun getServerFromToken(input: String): Int {
-        return getNodeFromToken(input)?.id ?: -1
+        return getServerFromToken(input, AuthLevel.STANDARD)
+    }
+
+    fun getServerFromToken(input: String, minLevel: AuthLevel): Int {
+        val node = getNodeFromToken(input) ?: return -1
+        return when (minLevel) {
+            AuthLevel.STANDARD -> if (node.effectiveLevel() == AuthLevel.STANDARD) node.id else -1
+            AuthLevel.TA -> node.id
+        }
+    }
+
+    /**
+     * Returns the server slot ID only when [input] belongs to a TA-level node.
+     * Boxed return type prevents Mockito unstubbed mocks (defaulting to null) from colliding with slot 0.
+     */
+    fun getTaServerId(input: String): Int? {
+        val node = getNodeFromToken(input) ?: return null
+        return if (node.effectiveLevel() == AuthLevel.TA && node.id >= 0) node.id else null
+    }
+
+    fun isTaNodeToken(input: String?): Boolean {
+        if (input.isNullOrBlank()) return false
+        return getNodeFromToken(input)?.effectiveLevel() == AuthLevel.TA
+    }
+
+    fun getServerIdByName(name: String): Int? {
+        return nodesData.firstOrNull { it.name.equals(name.trim(), ignoreCase = true) }?.id
     }
 
     fun getNodeFromToken(input: String): Node? {

@@ -10,6 +10,7 @@ import kotlinx.coroutines.reactor.asFlux
 import kotlinx.coroutines.reactor.mono
 import org.qo.datas.Nodes
 import org.qo.orm.UserORM
+import org.qo.utils.AuthTokens
 import org.springframework.http.codec.ServerSentEvent
 import org.springframework.stereotype.Service
 import reactor.core.publisher.Flux
@@ -41,11 +42,15 @@ class Status(
         onBufferOverflow = BufferOverflow.DROP_OLDEST
     )
 
-    fun upload(input: String, header: String) {
-        val serverId = nodes.getServerFromToken(header)
+    fun upload(input: String, header: String): Boolean {
+        val resolved = AuthTokens.resolve(null, header) ?: header
+        val standardId = nodes.getServerFromToken(resolved)
+        val serverId = if (standardId >= 0) standardId else (nodes.getTaServerId(resolved) ?: -1)
         if (serverId != -1) {
             publishStatus(serverId, input.asJsonObject())
+            return true
         }
+        return false
     }
 
     suspend fun publishStatusAsync(serverId: Int, json: JsonObject) {

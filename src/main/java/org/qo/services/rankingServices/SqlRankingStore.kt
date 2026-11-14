@@ -18,4 +18,10 @@ class SqlRankingStore @Autowired constructor(
 
 	override suspend fun increment(kind: RankingKind, delta: Map<String, Long>): Int =
 		repository.increment(kind, delta)
+
+	override suspend fun read(kind: RankingKind, limit: Int, scope: RankingScope): Map<String, Long> =
+		repository.read(kind, limit, scope)
+
+	override suspend fun increment(kind: RankingKind, delta: Map<String, Long>, scope: RankingScope): Int =
+		repository.increment(kind, delta, scope)
 }

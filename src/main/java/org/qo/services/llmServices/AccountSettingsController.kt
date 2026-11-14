@@ -16,6 +16,7 @@ class AccountSettingsController(private val llm: LLMServices, private val settin
     private fun response(status: Int, value: Any) = ResponseEntity.status(status).header("Cache-Control","no-store").body(gson.toJson(value))
     private suspend fun authenticated(auth: String?, block: suspend (LLMPrincipal) -> Any): ResponseEntity<String> {
         val token = AuthTokens.resolve(null,auth) ?: return response(401,mapOf("error" to mapOf("message" to "请先登录")))
+        if (llm.isTaToken(token) == true) return response(403, mapOf("error" to mapOf("message" to "Kotshi AI 面向 QO 本体正式成员开放，在 Thulium 游玩满 3 小时并绑定 QQ 加入 QO 官方群后即可使用", "code" to "ta_restricted")))
         val principal = llm.authenticateWeb(token) ?: return response(401,mapOf("error" to mapOf("message" to "登录状态已失效")))
         return try { response(200,block(principal)) }
         catch (e: CancellationException) { throw e }
@@ -49,6 +50,9 @@ class AccountSettingsController(private val llm: LLMServices, private val settin
     ): ResponseEntity<String> {
         val requestToken = AuthTokens.resolve(token, authorization)
             ?: return response(401,mapOf("error" to mapOf("message" to "缺少或无效的令牌")))
+        if (llm.isTaToken(requestToken) == true) {
+            return response(403, mapOf("error" to mapOf("message" to "该功能面向 QO 本体节点开放，欢迎加入 QO 本体正式服体验", "code" to "ta_restricted")))
+        }
         if (!llm.authenticateServerToken(requestToken))
             return response(401,mapOf("error" to mapOf("message" to "Bot token 验证失败")))
         val principal = llm.qqPrincipal(qqUid, qqName)
@@ -61,6 +65,7 @@ class AccountSettingsController(private val llm: LLMServices, private val settin
     @PostMapping("/reset-cards/grant")
     suspend fun grant(@RequestHeader("Authorization",required=false) auth: String?, @RequestBody body: String): ResponseEntity<String> {
         val token = AuthTokens.resolve(null,auth) ?: return response(401,mapOf("error" to mapOf("message" to "请先登录")))
+        if (llm.isTaToken(token) == true) return response(403, mapOf("error" to mapOf("message" to "Kotshi AI 面向 QO 本体正式成员开放，在 Thulium 游玩满 3 小时并绑定 QQ 加入 QO 官方群后即可使用", "code" to "ta_restricted")))
         val principal = llm.authenticateWeb(token) ?: return response(401,mapOf("error" to mapOf("message" to "登录状态已失效")))
         if (!settings.canGrant(principal.qqUid)) return response(403,mapOf("error" to mapOf("message" to "没有派发权限")))
         return authenticated(auth) {
@@ -75,6 +80,7 @@ class AccountSettingsController(private val llm: LLMServices, private val settin
     @PostMapping("/usage/reset")
     suspend fun resetUsage(@RequestHeader("Authorization",required=false) auth: String?, @RequestBody body: String): ResponseEntity<String> {
         val token = AuthTokens.resolve(null,auth) ?: return response(401,mapOf("error" to mapOf("message" to "请先登录")))
+        if (llm.isTaToken(token) == true) return response(403, mapOf("error" to mapOf("message" to "Kotshi AI 面向 QO 本体正式成员开放，在 Thulium 游玩满 3 小时并绑定 QQ 加入 QO 官方群后即可使用", "code" to "ta_restricted")))
         val principal = llm.authenticateWeb(token) ?: return response(401,mapOf("error" to mapOf("message" to "登录状态已失效")))
         if (!settings.canGrant(principal.qqUid)) return response(403,mapOf("error" to mapOf("message" to "没有重置用量权限")))
         return authenticated(auth) { settings.resetAllUsage(it.qqUid,string(parse(body),"request_id")) }

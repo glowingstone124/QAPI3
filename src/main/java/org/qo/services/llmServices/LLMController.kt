@@ -62,6 +62,7 @@ class LLMController(
 				"""{"error":{"message":"缺少或无效的令牌","type":"invalid_token","code":"invalid_token"}}""",
 				HttpStatus.UNAUTHORIZED
 			)
+		rejectIfTa(requestToken)?.let { return it }
 
 		val conversationId = conversationIdParam?.takeIf { it.isNotBlank() }
 			?: conversationIdHeader?.takeIf { it.isNotBlank() }
@@ -150,6 +151,7 @@ class LLMController(
 				"""{"error":{"message":"缺少或无效的令牌","type":"invalid_token","code":"invalid_token"}}""",
 				HttpStatus.UNAUTHORIZED
 			)
+		rejectIfTa(requestToken)?.let { return it }
 		val result = llmServices.quotaStatus(requestToken)
 		return jsonResponse(result.body, HttpStatus.valueOf(result.status), result.quota)
 	}
@@ -169,6 +171,7 @@ class LLMController(
 				"""{"error":{"message":"缺少或无效的令牌","type":"invalid_token","code":"invalid_token"}}""",
 				HttpStatus.UNAUTHORIZED
 			)
+		rejectIfTa(requestToken)?.let { return it }
 		val qqUid = headerUid ?: paramUid ?: return jsonResponse(
 			"""{"error":{"message":"缺少用户 UID","type":"missing_uid","code":"missing_uid"}}""",
 			HttpStatus.BAD_REQUEST
@@ -190,6 +193,7 @@ class LLMController(
 				"""{"error":{"message":"缺少或无效的令牌","type":"invalid_token","code":"invalid_token"}}""",
 				HttpStatus.UNAUTHORIZED
 			)
+		rejectIfTa(requestToken)?.let { return it }
 		val targetUid = headerUid ?: paramUid ?: return jsonResponse(
 			"""{"error":{"message":"缺少用户 UID","type":"missing_uid","code":"missing_uid"}}""",
 			HttpStatus.BAD_REQUEST
@@ -217,6 +221,7 @@ class LLMController(
 				"""{"error":{"message":"缺少或无效的令牌","type":"invalid_token","code":"invalid_token"}}""",
 				HttpStatus.UNAUTHORIZED
 			)
+		rejectIfTa(requestToken)?.let { return it }
 		val json = runCatching { JsonParser.parseString(body).asJsonObject }.getOrNull()
 		val targetUid = headerUid ?: json?.get("uid")?.asLong ?: return jsonResponse(
 			"""{"error":{"message":"缺少用户 UID","type":"missing_uid","code":"missing_uid"}}""",
@@ -258,6 +263,7 @@ class LLMController(
 				"""{"error":{"message":"缺少或无效的令牌","type":"invalid_token","code":"invalid_token"}}""",
 				HttpStatus.UNAUTHORIZED
 			)
+		rejectIfTa(requestToken)?.let { return it }
 
 		val result = runCatching {
 			llmServices.completeBotChat(
@@ -292,6 +298,7 @@ class LLMController(
 				"""{"error":{"message":"缺少或无效的令牌","type":"invalid_token","code":"invalid_token"}}""",
 				HttpStatus.UNAUTHORIZED
 			)
+		rejectIfTa(requestToken)?.let { return it }
 		val result = runCatching { llmServices.archiveBotChatHistory(requestToken, qqGroupId, body) }.getOrElse {
 			LLMNonStreamResult(
 				400,
@@ -345,6 +352,7 @@ class LLMController(
 				"""{"error":{"message":"缺少或无效的令牌","type":"invalid_token","code":"invalid_token"}}""",
 				HttpStatus.UNAUTHORIZED
 			)
+		rejectIfTa(requestToken)?.let { return it }
 		val useModel = llmServices.modelPresetFromRequest(model)
 			?: return jsonResponse(
 				"""{"error":{"message":"请求的模型不存在","type":"invalid_model","code":"invalid_model"}}""",
@@ -384,6 +392,7 @@ class LLMController(
 				HttpStatus.UNAUTHORIZED
 			)
 		}
+		rejectIfTa(requestToken)?.let { return it }
 		val useModel = llmServices.modelPresetFromRequest(model)
 			?: return jsonResponse(
 				"""{"error":{"message":"请求的模型不存在","type":"invalid_model","code":"invalid_model"}}""",
@@ -408,6 +417,7 @@ class LLMController(
 				"""{"error":{"message":"缺少或无效的令牌","type":"invalid_token","code":"invalid_token"}}""",
 				HttpStatus.UNAUTHORIZED
 			)
+		rejectIfTa(requestToken)?.let { return it }
 		if (!authenticateRequest(requestToken)) {
 			return jsonResponse(
 				"""{"error":{"message":"权限验证失败","type":"invalid_token","code":"invalid_token"}}""",
@@ -434,6 +444,7 @@ class LLMController(
 				"""{"error":{"message":"缺少或无效的令牌","type":"invalid_token","code":"invalid_token"}}""",
 				HttpStatus.UNAUTHORIZED
 			)
+		rejectIfTa(requestToken)?.let { return it }
 		if (!authenticateRequest(requestToken)) {
 			return jsonResponse(
 				"""{"error":{"message":"权限验证失败","type":"invalid_token","code":"invalid_token"}}""",
@@ -464,6 +475,7 @@ class LLMController(
 				"""{"error":{"message":"缺少或无效的令牌","type":"invalid_token","code":"invalid_token"}}""",
 				HttpStatus.UNAUTHORIZED
 			)
+		rejectIfTa(requestToken)?.let { return it }
 		if (!authenticateRequest(requestToken)) {
 			return jsonResponse(
 				"""{"error":{"message":"权限验证失败","type":"invalid_token","code":"invalid_token"}}""",
@@ -490,6 +502,7 @@ class LLMController(
 				"""{"error":{"message":"缺少或无效的令牌","type":"invalid_token","code":"invalid_token"}}""",
 				HttpStatus.UNAUTHORIZED
 			)
+		rejectIfTa(requestToken)?.let { return it }
 		if (!authenticateUserAccess(requestToken, qqUid)) {
 			return jsonResponse(
 				"""{"error":{"message":"权限验证失败","type":"forbidden","code":"forbidden"}}""",
@@ -507,6 +520,14 @@ class LLMController(
 				HttpStatus.NOT_FOUND
 			)
 		return ResponseEntity.ok(gson.toJson(stats))
+	}
+
+	private suspend fun rejectIfTa(token: String): ResponseEntity<String>? {
+		if (llmServices.isTaToken(token) != true) return null
+		return jsonResponse(
+			"""{"error":{"message":"Kotshi AI 面向 QO 本体正式成员开放，在 Thulium 游玩满 3 小时并在个人中心绑定 QQ 加入 QO 官方群即可成为正式账号体验。","type":"ta_restricted","code":"ta_restricted"}}""",
+			HttpStatus.FORBIDDEN
+		)
 	}
 
 	private suspend fun authenticateRequest(token: String): Boolean {

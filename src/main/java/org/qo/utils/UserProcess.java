@@ -51,7 +51,9 @@ public class UserProcess {
     @Resource
     private PlayerStatisticsService playerStatisticsService;
     public static final String CODE_CONFIGURATION = "data/code.json";
+    public static final int TA_UPGRADE_MIN_PLAYTIME_MINUTES = 180;
     public static ConcurrentLinkedDeque<registry_verify_class> verify_list = new ConcurrentLinkedDeque<>();
+    public static ConcurrentLinkedDeque<ta_upgrade_verify_class> ta_upgrade_list = new ConcurrentLinkedDeque<>();
     public static ConcurrentLinkedDeque<password_verify_class> pwdupd_list = new ConcurrentLinkedDeque<>();
 
     public static Request request = new Request();
@@ -94,12 +96,24 @@ public class UserProcess {
     }
 
     public Mono<Void> handleTime(String name, int time) {
+        return handleTime(name, time, false);
+    }
+
+    public Mono<Void> handleTime(String name, int time, boolean thulium) {
         if (time <= 0) {
             return Mono.empty();
         }
-        return reactiveStore.incrementPlaytime(name, time)
+        return reactiveStore.incrementPlaytime(name, time, thulium)
                 .doOnError(error -> Logger.log("experienced SQL exception while doing handleTime(): " + error.getMessage(), ERROR))
                 .onErrorResume(error -> Mono.empty());
+    }
+
+    public Mono<Boolean> isTaUser(String username) {
+        return reactiveStore.isTaUser(username);
+    }
+
+    public Mono<Boolean> isTaSession(String token) {
+        return reactiveStore.isTaSessionToken(token, login);
     }
 
     public Mono<JsonObject> getTime(String username) {
@@ -133,12 +147,14 @@ public class UserProcess {
                     long playtime = result.getPlaytime();
 
                     responseJson.addProperty("frozen", frozen);
-                    responseJson.addProperty("qq", uid);
+                    responseJson.addProperty("qq", result.isTaAccount() ? -1L : uid);
                     responseJson.addProperty("economy", eco);
                     responseJson.addProperty("online", redis.exists("online" + name, DatabaseType.QO_ONLINE_DATABASE.getValue()).ignoreException());
                     responseJson.addProperty("playtime", playtime);
                     responseJson.addProperty("last_login", result.getLast_login());
                     responseJson.addProperty("temp", temp);
+                    responseJson.addProperty("ta", result.isTaAccount());
+                    responseJson.addProperty("account_type", result.isTaAccount() ? "ta" : "qo");
                     responseJson.addProperty("profile_id", result.getProfile_id());
                     responseJson.addProperty("exp_level", result.getExp_level());
                     responseJson.addProperty("score", result.getScore());
@@ -183,6 +199,9 @@ public class UserProcess {
     }
 
     public Mono<String> queryReg(long qq) {
+        if (qq <= 0) {
+            return Mono.just("{\"code\":1,\"username\":-1}");
+        }
         return reactiveStore.readUser(qq)
                 .flatMap(user -> playerStatisticsService.getPlayerStatisticsJsonReactive(user.getUsername()).map(statistics -> {
                     JsonObject responseJson = new JsonObject();
@@ -272,21 +291,53 @@ public class UserProcess {
     }
 
     public Mono<Boolean> validateMinecraftUser(String token, Long uid) {
+        long now = System.currentTimeMillis();
         Iterator<registry_verify_class> iterator = verify_list.iterator();
         while (iterator.hasNext()) {
             registry_verify_class item = iterator.next();
             if (tokenMatches(item.tokenHash, token) && Objects.equals(item.uid, uid)
-                    && System.currentTimeMillis() - item.createdAt < VERIFICATION_TTL_MILLIS && verify_list.remove(item)) {
+                    && now - item.createdAt < VERIFICATION_TTL_MILLIS && verify_list.remove(item)) {
                 return reactiveStore.unfreezeUser(uid)
                         .onErrorResume(error -> {
                             error.printStackTrace();
                             return Mono.just(false);
                         });
-            } else if (System.currentTimeMillis() - item.createdAt >= VERIFICATION_TTL_MILLIS) {
+            } else if (now - item.createdAt >= VERIFICATION_TTL_MILLIS) {
                 iterator.remove();
             }
         }
+        Iterator<ta_upgrade_verify_class> taIterator = ta_upgrade_list.iterator();
+        while (taIterator.hasNext()) {
+            ta_upgrade_verify_class item = taIterator.next();
+            if (tokenMatches(item.tokenHash, token) && Objects.equals(item.uid, uid)
+                    && now - item.createdAt < VERIFICATION_TTL_MILLIS && ta_upgrade_list.remove(item)) {
+                return reactiveStore.upgradeTaAccount(item.username, item.oldUid, item.uid, TA_UPGRADE_MIN_PLAYTIME_MINUTES)
+                        .doOnNext(upgraded -> {
+                            if (Boolean.TRUE.equals(upgraded)) {
+                                evictRegCache(item.username);
+                            }
+                        })
+                        .onErrorResume(error -> {
+                            error.printStackTrace();
+                            return Mono.just(false);
+                        });
+            } else if (now - item.createdAt >= VERIFICATION_TTL_MILLIS) {
+                taIterator.remove();
+            }
+        }
         return Mono.just(false);
+    }
+
+    public static void addTaUpgradePending(String username, Long oldUid, Long uid, String rawToken) {
+        ta_upgrade_list.removeIf(item -> Objects.equals(item.username, username) || Objects.equals(item.uid, uid));
+        ta_upgrade_list.add(new ta_upgrade_verify_class(username, oldUid, uid, digestToken(rawToken), System.currentTimeMillis()));
+    }
+
+    public static void evictRegCache(String username) {
+        if (username == null || username.isBlank()) return;
+        int regDb = DatabaseType.QO_REG_DATABASE.getValue();
+        redis.delete("user:" + username, regDb).ignoreException();
+        redis.delete("users:" + username, regDb).ignoreException();
     }
 
     public Mono<String> avatarTrans(String name) {
@@ -420,7 +471,7 @@ public class UserProcess {
         return passwordEncoder.encode(password);
     }
 
-    private static boolean passwordMatches(String password, String encodedPassword) throws NoSuchAlgorithmException {
+    public static boolean passwordMatches(String password, String encodedPassword) throws NoSuchAlgorithmException {
         if (encodedPassword == null) return false;
         if (encodedPassword.startsWith("$2")) return passwordEncoder.matches(password, encodedPassword);
         String[] parts = encodedPassword.split("\\$");
@@ -454,6 +505,22 @@ public class UserProcess {
             this.tokenHash = token;
             this.uid = uid;
             this.createdAt = expiration;
+        }
+    }
+
+    public static class ta_upgrade_verify_class {
+        public final String username;
+        public final Long oldUid;
+        public final Long uid;
+        public final String tokenHash;
+        public final Long createdAt;
+
+        public ta_upgrade_verify_class(String username, Long oldUid, Long uid, String tokenHash, Long createdAt) {
+            this.username = username;
+            this.oldUid = oldUid;
+            this.uid = uid;
+            this.tokenHash = tokenHash;
+            this.createdAt = createdAt;
         }
     }
 
