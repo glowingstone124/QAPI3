@@ -550,3 +550,31 @@ provider 配置文件默认为 `data/llm/providers.json`，可由 `LLM_PROVIDERS
 | `POST` | `/hooks/accept` | GitHub webhook。 |
 
 `/error` 为 Spring/WebFlux 错误处理入口，不建议客户端直接调用。
+
+---
+
+## 13. Thulium 成长系统与 4 个月赛季传承
+
+围绕 `thulium` 节点提供挖掘（`mining`）、攻击（`combat`）、饮食（`diet`）与旅行（`travel`）四维成长持久化与每 4 个月（`YYYY-S1` / `YYYY-S2` / `YYYY-S3`，以 `Asia/Shanghai` 自然季度边界划分）双轨继承结算：当季经验按 `0.28^cycles` 衰减保留为新季继承经验，同时按 `0.20` 沉淀为永久传承底蕴（上限 Lv.10 = `75000`）。
+
+| 方法 | 路径 | 认证 | 说明 |
+|---|---|---|---|
+| `GET` | `/qo/thulium/growth/node/player?name=<player>` | 节点令牌（接受 TA） | 读取玩家成长档案；若跨入新赛季则在事务内自动完成双轨继承与旧赛季归档。 |
+| `POST` | `/qo/thulium/growth/node/sync` | 节点令牌（接受 TA） | 提交玩家四维增量（`miningDelta`、`combatDelta`、`dietDelta`、`travelDelta` 均限 `0..50000`）与当季新发现食物/群系 ID 列表。 |
+| `GET` | `/qo/thulium/growth/player?name=<player>` | 公开 | 查询指定玩家的当前赛季成长、传承底蕴与最近 6 季历史归档。 |
+| `GET` | `/qo/thulium/growth/me` | 用户令牌 | 查询当前登录用户（含 TA 与正式 QO 账号）的个人 Thulium 成长档案。 |
+| `GET` | `/qo/thulium/growth/leaderboard?track=<track>&limit=<n>` | 公开 | 查询当前赛季排行榜，`track` 可选 `overall` / `mining` / `combat` / `diet` / `travel`，`limit` 限 `1..50`。 |
+
+`POST /qo/thulium/growth/node/sync` 请求体示例：
+
+```json
+{
+  "username": "Alice",
+  "miningDelta": 120,
+  "combatDelta": 45,
+  "dietDelta": 30,
+  "travelDelta": 80,
+  "newFoods": ["minecraft:cooked_beef"],
+  "newBiomes": ["minecraft:cherry_grove"]
+}
+```
