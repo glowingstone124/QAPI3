@@ -501,7 +501,7 @@ public class ApiApplication {
             return Mono.just(new ResponseEntity<>("{\"result\":false}", headers, HttpStatus.BAD_REQUEST));
         }
         LoginClientId clientId = LoginClientId.from(credentials.clientId());
-        if (clientId == null || clientId == LoginClientId.QMOD) {
+        if (clientId == null || clientId == LoginClientId.QMOD || clientId == LoginClientId.ORIN) {
             return Mono.just(new ResponseEntity<>("{\"result\":false,\"code\":\"INVALID_CLIENT_ID\"}", headers, HttpStatus.BAD_REQUEST));
         }
         return userProcess.performLogin(credentials.username(), credentials.password(), credentials.ip(), Boolean.TRUE.equals(credentials.web()), clientId)

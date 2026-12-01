@@ -5,7 +5,8 @@ import java.util.Locale
 enum class LoginClientId(val id: String) {
 	GAME("game"),
 	QCOMMUNITY("qcommunity"),
-	QMOD("qmod");
+	QMOD("qmod"),
+	ORIN("orin");
 
 	companion object {
 		@JvmStatic

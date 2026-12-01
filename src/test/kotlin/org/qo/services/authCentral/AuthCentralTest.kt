@@ -40,6 +40,8 @@ class AuthCentralTest {
 		assertTrue(registry.isAllowed("https://qoriginal.vip/cas"))
 		assertTrue(registry.isAllowed("https://ai.qoriginal.vip/auth/callback"))
 		assertTrue(registry.isAllowed("https://kotshi.qoriginal.vip/callback"))
+		assertTrue(registry.isAllowed("https://orin.qoriginal.vip/"))
+		assertTrue(registry.isAllowed("https://orin.qoriginal.vip/auth/callback"))
 		assertTrue(registry.isAllowed("http://localhost:5173/callback"))
 		assertTrue(registry.isAllowed("http://127.0.0.1:8080/"))
 
@@ -165,6 +167,17 @@ class AuthCentralTest {
 		assertEquals(HttpStatus.OK, validateGetResp.statusCode)
 		assertTrue(validateGetResp.body!!.contains("\"success\":true"))
 		assertTrue(validateGetResp.body!!.contains("\"clientId\":\"game\""))
+
+		// 7. Test Orin CAS flow and clientId
+		val grantResp3 = controller.grantTicket("Bearer $userToken", null, TicketGrantBody("https://orin.qoriginal.vip/"))
+		assertEquals(HttpStatus.OK, grantResp3.statusCode)
+		val ticket3 = ticketRegex.find(grantResp3.body!!)!!.groupValues[1]
+		val validateOrinResp = controller.serviceValidatePost(
+			ServiceValidateBody(ticket3, "https://orin.qoriginal.vip/", "orin"),
+		)
+		assertEquals(HttpStatus.OK, validateOrinResp.statusCode)
+		assertTrue(validateOrinResp.body!!.contains("\"success\":true"))
+		assertTrue(validateOrinResp.body!!.contains("\"clientId\":\"orin\""))
 	}
 
 	@Test

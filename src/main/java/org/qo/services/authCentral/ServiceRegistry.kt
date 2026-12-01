@@ -21,6 +21,8 @@ class ServiceRegistry(
 			"https://ai.qoriginal.vip",
 			"https://kotshi.qoriginal.vip/*",
 			"https://kotshi.qoriginal.vip",
+			"https://orin.qoriginal.vip/*",
+			"https://orin.qoriginal.vip",
 			"http://localhost:*",
 			"http://localhost",
 			"http://127.0.0.1:*",

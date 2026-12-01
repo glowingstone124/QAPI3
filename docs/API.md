@@ -53,7 +53,7 @@
 
 | 方法 | 路径 | 认证 | 请求 |
 |---|---|---|---|
-| `POST` | `/qo/game/login` | 公开 | JSON：`username`、`password`、可选 `ip`、`web`、`clientId`。`clientId` 可为 `game` 或 `qcommunity`；省略时按 `game` 记录。 |
+| `POST` | `/qo/game/login` | 公开 | JSON：`username`、`password`、可选 `ip`、`web`、`clientId`。`clientId` 可为 `game` 或 `qcommunity`（`qmod` 与 `orin` 仅支持 CAS）；省略时按 `game` 记录。 |
 | `POST` | `/qo/upload/registry` | 公开 | JSON：`name`、`uid`、`password`、`verificationMethod`、`verificationToken`。 |
 | `POST` | `/qo/upload/confirmation` | 节点令牌 | JSON：`token`、`uid`、`task`；`task=0` 注册，`task=1` 修改密码。 |
 | `POST` | `/qo/upload/password` | 公开 | JSON：`uid`、`password`。 |
@@ -114,7 +114,7 @@ QAPI3 提供基于 CAS 标准的单点登录服务，与中央登录页（`https
 }
 ```
 
-`clientId` 记录签发 token 的客户端来源，当前支持 `game`、`qcommunity`、`qmod`。旧客户端未传时默认归类为 `game`；未知值返回 `INVALID_CLIENT_ID`。该标识用于来源区分，不作为授权凭据。
+`clientId` 记录签发 token 的客户端来源，当前支持 `game`、`qcommunity`、`qmod`、`orin`。旧客户端未传时默认归类为 `game`；未知值返回 `INVALID_CLIENT_ID`。该标识用于来源区分，不作为授权凭据。
 
 #### 3. 刷新会话 (`POST /qo/auth/session/refresh`)
 - Header: `Authorization: Bearer <user-token>`，也兼容 `token` 请求头。

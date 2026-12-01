@@ -112,7 +112,7 @@ class AuthCentralController(
 				add("attributes", attributes)
 			}
 			ServiceValidateResult.MissingParameters -> validationFailure(HttpStatus.BAD_REQUEST, "BAD_REQUEST", "缺少 ticket 或 service 参数")
-			ServiceValidateResult.InvalidClientId -> validationFailure(HttpStatus.BAD_REQUEST, "INVALID_CLIENT_ID", "clientId 必须是 game、qcommunity 或 qmod")
+			ServiceValidateResult.InvalidClientId -> validationFailure(HttpStatus.BAD_REQUEST, "INVALID_CLIENT_ID", "clientId 必须是 game、qcommunity、qmod 或 orin")
 			ServiceValidateResult.InvalidTicket -> validationFailure(HttpStatus.UNAUTHORIZED, "INVALID_TICKET", "票据无效、已过期或与目标服务不匹配")
 			ServiceValidateResult.AccountFrozen -> validationFailure(HttpStatus.FORBIDDEN, "ACCOUNT_FROZEN", "绑定的 QO 账号已被冻结")
 			ServiceValidateResult.TaRestricted -> validationFailure(HttpStatus.FORBIDDEN, "TA_RESTRICTED", "Kotshi AI 面向 QO 本体正式成员开放，欢迎加入 QO 本体解锁完整体验")
