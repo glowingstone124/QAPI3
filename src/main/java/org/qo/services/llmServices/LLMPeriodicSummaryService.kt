@@ -27,7 +27,7 @@ class LLMPeriodicSummaryService(
 	private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
 	@Scheduled(
-		fixedDelayString = "\${LLM_PERIODIC_SUMMARY_INTERVAL_MS:1200000}",
+		fixedDelayString = "\${LLM_PERIODIC_SUMMARY_INTERVAL_MS:10800000}",
 		initialDelayString = "\${LLM_PERIODIC_SUMMARY_INITIAL_DELAY_MS:120000}",
 	)
 	fun summarizeArchivedChats() {

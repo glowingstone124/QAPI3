@@ -180,12 +180,12 @@ Related environment variables:
 - `qapi.llm.web-allowed-origin-patterns`: comma-separated origin patterns allowed to request Web SSE chat. Defaults to `https://*.qoriginal.vip,http://localhost:*,http://127.0.0.1:*`; untrusted or missing origins are rejected for `stream=true` requests.
 - `qapi.cors.allowed-origins`: comma-separated CORS origins. The default explicitly includes `https://ai.qoriginal.vip` and `https://orin.qoriginal.vip` and retains the existing wildcard for compatibility. Set `QAPI_CORS_ALLOWED_ORIGINS` in production to replace the default with an exact origin list.
 - `LLM_GROUP_SUMMARY_ENABLED`: enable per-group rolling fact summaries, default `true`. When disabled, raw history is still archived for explicit search but is not automatically injected.
-- `LLM_GROUP_SUMMARY_MIN_PENDING_MESSAGES`: minimum un-summarized group messages before refreshing an existing rolling summary, default `10`. The initial summary is still created immediately.
+- `LLM_GROUP_SUMMARY_MIN_PENDING_MESSAGES`: minimum un-summarized group messages before refreshing an existing rolling summary, default `30`. The initial summary is still created immediately.
 - `LLM_GROUP_SUMMARY_DIR`: persistent rolling-summary directory, default `data/llm/summaries`.
 - `LLM_GROUP_SUMMARY_MAX_CHARS`: maximum persisted summary characters per group, default `5000`.
 - `LLM_GROUP_SUMMARY_TIMEOUT_MS`: maximum time spent updating a summary; on timeout, the previous safe summary is retained and raw history is not injected, default `30000`.
 - `LLM_PERIODIC_SUMMARY_ENABLED`: enable archive-driven group and member summarization, default `true`.
-- `LLM_PERIODIC_SUMMARY_INTERVAL_MS`: delay between background summary runs, default `1200000` (20 minutes).
+- `LLM_PERIODIC_SUMMARY_INTERVAL_MS`: delay between background summary runs, default `10800000` (3 hours).
 - `LLM_PERIODIC_SUMMARY_INITIAL_DELAY_MS`: startup delay before the first background run, default `120000` (2 minutes).
 - `LLM_PERIODIC_SUMMARY_MAX_GROUPS`: maximum archived groups checked per run, default `1000`.
 - `LLM_PERIODIC_SUMMARY_BATCH_MESSAGES`: oldest-first message batch size per summary call, default `200`.

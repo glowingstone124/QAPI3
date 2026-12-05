@@ -20,14 +20,14 @@ class LLMGroupContextService() {
 		val summaryDir: Path,
 		val summaryMaxChars: Int,
 		val summaryEnabled: Boolean,
-		val summaryMinPendingMessages: Int = 10,
+		val summaryMinPendingMessages: Int = 30,
 	)
 
 	private var config = Config(
 		summaryDir = Path.of(System.getenv("LLM_GROUP_SUMMARY_DIR") ?: "data/llm/summaries"),
 		summaryMaxChars = readInt("LLM_GROUP_SUMMARY_MAX_CHARS", 5000).coerceAtLeast(500),
 		summaryEnabled = readBoolean("LLM_GROUP_SUMMARY_ENABLED", true),
-		summaryMinPendingMessages = readInt("LLM_GROUP_SUMMARY_MIN_PENDING_MESSAGES", 10).coerceIn(1, 2000),
+		summaryMinPendingMessages = readInt("LLM_GROUP_SUMMARY_MIN_PENDING_MESSAGES", 30).coerceIn(1, 2000),
 	)
 	private val gson = GsonBuilder().disableHtmlEscaping().setPrettyPrinting().create()
 	private val states = ConcurrentHashMap<Long, SummaryState>()
