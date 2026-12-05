@@ -32,7 +32,7 @@ class LLMGroupContextServiceTest {
 	}
 
 	@Test
-	fun `incrementally summarizes only new historical messages`() = runBlocking {
+	fun `batches live summary updates until ten new messages arrive`() = runBlocking {
 		val service = service()
 		val summarizedBatches = mutableListOf<List<String>>()
 		val summarizer: suspend (String?, List<GroupChatEntry>) -> String? = { existing, entries ->
@@ -41,13 +41,16 @@ class LLMGroupContextServiceTest {
 		}
 
 		service.buildContext(100, messages(1..5), "question", 99, summarizer)
-		val context = service.buildContext(100, messages(1..7), "question", 99, summarizer)
+		val staleContext = service.buildContext(100, messages(1..14), "question", 99, summarizer)!!
 
 		assertEquals(listOf("message-1", "message-2", "message-3", "message-4", "message-5"), summarizedBatches[0])
-		assertEquals(listOf("message-6", "message-7"), summarizedBatches[1])
-		val encoded = context.toString()
-		assertTrue(encoded.contains("message-6"))
-		assertTrue(encoded.contains("message-7"))
+		assertEquals(1, summarizedBatches.size)
+		assertFalse(staleContext.get("facts").asString.contains("message-14"))
+
+		val context = service.buildContext(100, messages(1..15), "question", 99, summarizer)!!
+
+		assertEquals((6..15).map { "message-$it" }, summarizedBatches[1])
+		assertTrue(context.get("facts").asString.contains("message-15"))
 	}
 
 	@Test

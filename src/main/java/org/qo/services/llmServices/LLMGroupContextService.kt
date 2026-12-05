@@ -20,12 +20,14 @@ class LLMGroupContextService() {
 		val summaryDir: Path,
 		val summaryMaxChars: Int,
 		val summaryEnabled: Boolean,
+		val summaryMinPendingMessages: Int = 10,
 	)
 
 	private var config = Config(
 		summaryDir = Path.of(System.getenv("LLM_GROUP_SUMMARY_DIR") ?: "data/llm/summaries"),
 		summaryMaxChars = readInt("LLM_GROUP_SUMMARY_MAX_CHARS", 5000).coerceAtLeast(500),
 		summaryEnabled = readBoolean("LLM_GROUP_SUMMARY_ENABLED", true),
+		summaryMinPendingMessages = readInt("LLM_GROUP_SUMMARY_MIN_PENDING_MESSAGES", 10).coerceIn(1, 2000),
 	)
 	private val gson = GsonBuilder().disableHtmlEscaping().setPrettyPrinting().create()
 	private val states = ConcurrentHashMap<Long, SummaryState>()
@@ -50,7 +52,12 @@ class LLMGroupContextService() {
 		val summary = if (parsed.isEmpty()) {
 			currentSummary(groupId)
 		} else {
-			updateSummary(groupId, parsed, summarize)
+			updateSummary(
+				groupId = groupId,
+				older = parsed,
+				minPendingMessages = config.summaryMinPendingMessages,
+				summarize = summarize,
+			)
 		} ?: return unavailableContext()
 		return formatContext(summary)
 	}
@@ -73,7 +80,7 @@ class LLMGroupContextService() {
 					archiveId = record.archiveId,
 				)
 			},
-			summarize,
+			summarize = summarize,
 		)
 	}
 
@@ -120,6 +127,7 @@ class LLMGroupContextService() {
 	private suspend fun updateSummary(
 		groupId: Long,
 		older: List<GroupChatEntry>,
+		minPendingMessages: Int = 1,
 		summarize: suspend (String?, List<GroupChatEntry>) -> String?,
 	): String? = locks.computeIfAbsent(groupId) { Mutex() }.withLock {
 		val state = states.computeIfAbsent(groupId) { readState(groupId) ?: SummaryState() }
@@ -137,7 +145,7 @@ class LLMGroupContextService() {
 				older.filter { it.time <= 0L || it.time > state.lastSummarizedTime }
 			}
 		}
-		if (pending.isNotEmpty()) {
+		if (pending.isNotEmpty() && (state.summary.isBlank() || pending.size >= minPendingMessages)) {
 			val updated = runCatching { summarize(state.summary.takeIf { it.isNotBlank() }, pending) }
 				.getOrNull()
 				?.trim()

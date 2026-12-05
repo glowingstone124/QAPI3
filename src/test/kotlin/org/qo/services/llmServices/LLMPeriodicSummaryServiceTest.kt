@@ -6,28 +6,28 @@ import kotlin.test.assertTrue
 
 class LLMPeriodicSummaryServiceTest {
 	@Test
-	fun `waits for a useful partial batch`() {
-		val records = records(count = 5, createdAt = 950_000L)
+	fun `waits until eighty messages or maximum wait`() {
+		val records = records(count = 79, createdAt = 950_000L)
 
 		assertFalse(
 			shouldSummarizePeriodicBatch(
 				records = records,
 				batchSize = 200,
-				minPendingMessages = 40,
-				maxPendingWaitMs = 3_600_000L,
+				minPendingMessages = 80,
+				maxPendingWaitMs = 7_200_000L,
 				now = 1_000_000L,
 			)
 		)
 	}
 
 	@Test
-	fun `summarizes when the partial batch reaches forty messages`() {
+	fun `summarizes when the partial batch reaches eighty messages`() {
 		assertTrue(
 			shouldSummarizePeriodicBatch(
-				records = records(count = 40, createdAt = 950_000L),
+				records = records(count = 80, createdAt = 950_000L),
 				batchSize = 200,
-				minPendingMessages = 40,
-				maxPendingWaitMs = 3_600_000L,
+				minPendingMessages = 80,
+				maxPendingWaitMs = 7_200_000L,
 				now = 1_000_000L,
 			)
 		)
@@ -39,9 +39,9 @@ class LLMPeriodicSummaryServiceTest {
 			shouldSummarizePeriodicBatch(
 				records = records(count = 2, createdAt = 1_000_000L),
 				batchSize = 200,
-				minPendingMessages = 40,
-				maxPendingWaitMs = 3_600_000L,
-				now = 4_600_000L,
+				minPendingMessages = 80,
+				maxPendingWaitMs = 7_200_000L,
+				now = 8_200_000L,
 			)
 		)
 	}
@@ -52,8 +52,8 @@ class LLMPeriodicSummaryServiceTest {
 			shouldSummarizePeriodicBatch(
 				records = records(count = 200, createdAt = 999_999L),
 				batchSize = 200,
-				minPendingMessages = 40,
-				maxPendingWaitMs = 3_600_000L,
+				minPendingMessages = 80,
+				maxPendingWaitMs = 7_200_000L,
 				now = 1_000_000L,
 			)
 		)

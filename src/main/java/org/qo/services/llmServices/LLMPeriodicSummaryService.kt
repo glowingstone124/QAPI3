@@ -20,14 +20,14 @@ class LLMPeriodicSummaryService(
 	private val enabled = readBoolean("LLM_PERIODIC_SUMMARY_ENABLED", true)
 	private val maxGroupsPerRun = readInt("LLM_PERIODIC_SUMMARY_MAX_GROUPS", 1000).coerceIn(1, 10_000)
 	private val batchSize = readInt("LLM_PERIODIC_SUMMARY_BATCH_MESSAGES", 200).coerceIn(10, 2000)
-	private val minPendingMessages = readInt("LLM_PERIODIC_SUMMARY_MIN_MESSAGES", 40).coerceIn(1, batchSize)
-	private val maxPendingWaitMs = readLong("LLM_PERIODIC_SUMMARY_MAX_WAIT_MS", 3_600_000L).coerceAtLeast(60_000L)
+	private val minPendingMessages = readInt("LLM_PERIODIC_SUMMARY_MIN_MESSAGES", 80).coerceIn(1, batchSize)
+	private val maxPendingWaitMs = readLong("LLM_PERIODIC_SUMMARY_MAX_WAIT_MS", 7_200_000L).coerceAtLeast(60_000L)
 	private val maxBatchesPerGroup = readInt("LLM_PERIODIC_SUMMARY_MAX_BATCHES_PER_GROUP", 1).coerceIn(1, 100)
 	private val running = AtomicBoolean(false)
 	private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
 	@Scheduled(
-		fixedDelayString = "\${LLM_PERIODIC_SUMMARY_INTERVAL_MS:600000}",
+		fixedDelayString = "\${LLM_PERIODIC_SUMMARY_INTERVAL_MS:1200000}",
 		initialDelayString = "\${LLM_PERIODIC_SUMMARY_INITIAL_DELAY_MS:120000}",
 	)
 	fun summarizeArchivedChats() {
