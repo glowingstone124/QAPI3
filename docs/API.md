@@ -484,7 +484,7 @@ Responses 路径的非流式与 SSE 请求均可调用：
 - `forget_member_profile_field`
 - `get_remain_balance`：查询当前 LLM API 账户的 token 余额。
 - `get_user_quota`：查询当前用户的每周 Units、Paid Credits、每周上限、重置时间及账户类型（QO 绑定用户/游客），若为游客还会附带加入 QO 获取更多额度的提示。
-- `set_msg_emoji_like`：为群消息设置表情回应（贴一贴）。`emoji_id` 支持语义名或数字 ID，当前支持 `monkey_head`（128053，🐵）。需配置 `QBOT_ENDPOINT` 与 `QBOT_TOKEN` 指向 qbot。
+- `set_msg_emoji_like`：为群消息设置表情回应（贴一贴）。`emoji_id` 支持语义名或数字 ID，当前支持 `monkey_head`（128053，🐵）与 `laugh_8`（521，狂笑之八，用于嘲笑、附和等场景）。需配置 `QBOT_ENDPOINT` 与 `QBOT_TOKEN` 指向 qbot。
 
 ### LLM 配置
 

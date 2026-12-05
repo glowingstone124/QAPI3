@@ -23,7 +23,7 @@ class SetMsgEmojiLikeTool : Tools {
 	override val definition = ToolSupport.functionTool(
 		name = id,
 		description = """
-			为群里的一条消息设置表情回应（贴一贴），适合在用户发言有趣、值得庆祝或用户明确要求贴表情时使用，不要对自己发出的消息使用。
+			为群里的一条消息设置表情回应（贴一贴），适合在用户发言有趣、值得庆祝或用户明确要求贴表情时使用。laugh_8（狂笑之八）适合轻松嘲笑、附和等场景；不要对自己发出的消息使用。
 			emoji_id 参数支持表情语义名或数字 ID，当前支持的表情对照表：
 			${catalogue()}
 			message_id 是可选的：省略时默认回应触发本次对话的那条消息（通常是用户刚发给你的消息）；要回应群里其他消息时传入数字 ID，可通过 search_chat_history 查询历史消息并在其 source_id（形如 onebot:123456）中提取数字部分。
@@ -35,7 +35,7 @@ class SetMsgEmojiLikeTool : Tools {
 			),
 			"emoji_id" to ToolSupport.property(
 				type = "string",
-				description = "表情语义名或数字 ID，见工具描述中的对照表，例如 monkey_head 或 128053。"
+				description = "表情语义名或数字 ID，见工具描述中的对照表，例如 monkey_head、128053、laugh_8 或 521。"
 			),
 		),
 		required = listOf("emoji_id"),
@@ -91,7 +91,7 @@ class SetMsgEmojiLikeTool : Tools {
 		}
 	}
 
-	private fun resolveEmoji(raw: String): EmojiReaction? {
+	internal fun resolveEmoji(raw: String): EmojiReaction? {
 		val normalized = raw.trim().lowercase()
 		if (normalized.isEmpty()) return null
 		return supportedEmojis.firstOrNull { it.name == normalized || it.id == normalized }
@@ -100,6 +100,7 @@ class SetMsgEmojiLikeTool : Tools {
 	companion object {
 		private val supportedEmojis = listOf(
 			EmojiReaction("monkey_head", "128053", "🐵"),
+			EmojiReaction("laugh_8", "521", "狂笑之八"),
 		)
 
 		private fun catalogue(): String =
