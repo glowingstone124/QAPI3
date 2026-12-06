@@ -17,6 +17,9 @@ interface LLMChatHistoryRepository {
 		limit: Int
 	): List<LLMChatHistoryRecord>
 
+	suspend fun findBySource(groupId: Long, sourceId: String): LLMChatHistoryRecord?
+	suspend fun neighbors(groupId: Long, anchor: LLMChatHistoryRecord, perSide: Int): List<LLMChatHistoryRecord>
+	suspend fun digestMessages(groupId: Long, fromTime: Long, untilTime: Long, limit: Int): List<LLMChatHistoryRecord>
 	suspend fun findGroupIds(limit: Int): List<Long>
 	suspend fun findForSummary(
 		groupId: Long,
@@ -93,11 +96,15 @@ class R2dbcLLMChatHistoryRepository(
 		schema.await()
 		val clauses = mutableListOf("group_id = ?")
 		val bindings = mutableListOf<Any?>(groupId)
-		if (query.isNotBlank()) {
-			clauses += "(content LIKE ? OR name LIKE ?)"
-			val pattern = "%${query.take(200)}%"
-			bindings += pattern
-			bindings += pattern
+		val terms = query.split(' ').filter { it.isNotBlank() }.distinct().take(5)
+		val match = "(content LIKE ? ESCAPE '!' OR name LIKE ? ESCAPE '!')"
+		val patterns = terms.map(::containsPattern)
+		if (terms.isNotEmpty()) {
+			clauses += terms.joinToString(" OR ", prefix = "(", postfix = ")") { match }
+			for (pattern in patterns) {
+				bindings += pattern
+				bindings += pattern
+			}
 		}
 		if (uid != null) {
 			clauses += "uid = ?"
@@ -111,28 +118,79 @@ class R2dbcLLMChatHistoryRepository(
 			clauses += "message_time <= ?"
 			bindings += toTime
 		}
+		val relevanceOrder = if (patterns.size > 1) {
+			for (pattern in patterns) {
+				bindings += pattern
+				bindings += pattern
+			}
+			patterns.joinToString(" + ", prefix = "(", postfix = ") DESC, ") { "CASE WHEN $match THEN 1 ELSE 0 END" }
+		} else ""
 		bindings += limit.coerceIn(1, 50)
 		return database.all(
 			"""
-			SELECT source_id, group_id, uid, name, content, message_time, created_at
+			SELECT id, source_id, group_id, uid, name, content, message_time, created_at
 			FROM llm_chat_history
 			WHERE ${clauses.joinToString(" AND ")}
-			ORDER BY message_time DESC
+			ORDER BY ${relevanceOrder}message_time DESC, id DESC
 			LIMIT ?
 			""".trimIndent(),
 			bindings,
-		) { row ->
-			LLMChatHistoryRecord(
-				sourceId = row.get("source_id", String::class.java)!!,
-				groupId = row.get("group_id", java.lang.Long::class.java)!!.toLong(),
-				uid = row.get("uid", java.lang.Long::class.java)!!.toLong(),
-				name = row.get("name", String::class.java)!!,
-				content = row.get("content", String::class.java)!!,
-				time = row.get("message_time", java.lang.Long::class.java)!!.toLong(),
-				createdAt = row.get("created_at", java.lang.Long::class.java)!!.toLong(),
+			::toRecord,
+		)
+	}
+
+	override suspend fun findBySource(groupId: Long, sourceId: String): LLMChatHistoryRecord? {
+		schema.await()
+		return database.one(
+			"""
+			SELECT id, source_id, group_id, uid, name, content, message_time, created_at
+			FROM llm_chat_history WHERE group_id = ? AND source_id = ?
+			""".trimIndent(),
+			listOf(groupId, sourceId),
+			::toRecord,
+		)
+	}
+
+	override suspend fun neighbors(groupId: Long, anchor: LLMChatHistoryRecord, perSide: Int): List<LLMChatHistoryRecord> {
+		schema.await()
+		val result = mutableListOf<LLMChatHistoryRecord>()
+		for (after in listOf(false, true)) {
+			val comparison = if (after) ">" else "<"
+			val direction = if (after) "ASC" else "DESC"
+			result += database.all(
+				"""
+				SELECT id, source_id, group_id, uid, name, content, message_time, created_at
+				FROM llm_chat_history
+				WHERE group_id = ? AND (message_time $comparison ? OR (message_time = ? AND id $comparison ?))
+				ORDER BY message_time $direction, id $direction
+				LIMIT ?
+				""".trimIndent(),
+				listOf(groupId, anchor.time, anchor.time, anchor.archiveId, perSide.coerceIn(1, 2)),
+				::toRecord,
 			)
 		}
+		return result
 	}
+
+	override suspend fun digestMessages(groupId: Long, fromTime: Long, untilTime: Long, limit: Int): List<LLMChatHistoryRecord> {
+		schema.await()
+		return database.all(
+			"""
+			SELECT id, source_id, group_id, uid, name, content, message_time, created_at
+			FROM llm_chat_history
+			WHERE group_id = ? AND message_time >= ? AND message_time < ?
+			  AND content <> '.summary' AND content NOT LIKE '.summary %'
+			  AND (uid <> 0 OR content NOT LIKE '____-__-__ 群摘要%')
+			ORDER BY message_time DESC, id DESC
+			LIMIT ?
+			""".trimIndent(),
+			listOf(groupId, fromTime, untilTime, limit),
+			::toRecord,
+		)
+	}
+
+	private fun containsPattern(term: String): String =
+		"%" + term.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%"
 
 	override suspend fun findGroupIds(limit: Int): List<Long> {
 		schema.await()

@@ -17,7 +17,7 @@ class LLMPeriodicSummaryService(
 	private val groupContextService: LLMGroupContextService,
 	private val memberProfileService: LLMMemberProfileService,
 ) {
-	private val enabled = readBoolean("LLM_PERIODIC_SUMMARY_ENABLED", true)
+	private val enabled = readBoolean("LLM_PERIODIC_MEMBER_PROFILES_ENABLED", false)
 	private val maxGroupsPerRun = readInt("LLM_PERIODIC_SUMMARY_MAX_GROUPS", 1000).coerceIn(1, 10_000)
 	private val batchSize = readInt("LLM_PERIODIC_SUMMARY_BATCH_MESSAGES", 200).coerceIn(10, 2000)
 	private val minPendingMessages = readInt("LLM_PERIODIC_SUMMARY_MIN_MESSAGES", 80).coerceIn(1, batchSize)
@@ -64,43 +64,38 @@ class LLMPeriodicSummaryService(
 			)
 			if (records.isEmpty()) return
 			if (!shouldSummarizePeriodicBatch(records, batchSize, minPendingMessages, maxPendingWaitMs)) return
-			groupContextService.updateFromArchive(groupId, records) { existingGroupSummary, pending ->
-				val latestIdentityByUid = pending.asReversed()
-					.mapNotNull { entry -> entry.uid.toLongOrNull()?.takeIf { it > 0 }?.let { it to entry.name } }
-					.distinctBy { it.first }
-				latestIdentityByUid.forEach { (qquid, name) ->
-					memberProfileService.observeRequester(qquid, name, groupId)
-				}
-				val participantQqUids = latestIdentityByUid.map { it.first }
-				val existingMemberSummaries = memberProfileService.profiles(participantQqUids, null)
-					.mapNotNull { profile ->
-						profile.fields.firstOrNull { it.key == LLMGroupChatPolicy.OBSERVED_SUMMARY_KEY }
-							?.value
-							?.let { profile.qqUid to it }
-					}
-					.toMap()
-				val result = llmServices.summarizeGroupAndMemberProfiles(
-					groupId,
-					existingGroupSummary,
-					existingMemberSummaries,
-					pending,
-				) ?: return@updateFromArchive null
-				result.memberProfiles.forEach { member ->
-					memberProfileService.upsertField(
-						uid = member.qqUid,
-						fieldKey = LLMGroupChatPolicy.OBSERVED_SUMMARY_KEY,
-						value = member.summary,
-						category = LLMGroupChatPolicy.OBSERVED_USER_PROFILE_CATEGORY,
-						sourceName = "periodic-summary:group:$groupId",
-					)
-				}
-				result.groupSummary
+			val provider = llmServices.providers.current().summary
+			val budget = minOf(3500, provider.contextWindow / 2)
+			val pending = mutableListOf<LLMChatHistoryRecord>()
+			val participants = linkedMapOf<Long, String>()
+			var used = 0
+			for (record in records) {
+				val newParticipant = record.uid > 0 && record.uid !in participants
+				val cost = estimateLlmTextTokens(summaryMessageLine(record)) + 1 + if (newParticipant) 145 else 0
+				if (used + cost > budget) break
+				used += cost
+				pending.add(record)
+				if (record.uid > 0) participants[record.uid] = record.name
 			}
-			val after = groupContextService.summaryCursor(groupId)
-			if (after.archiveId <= before.archiveId) {
-				println("[LLM] periodic summary made no progress for group $groupId; retry deferred until the next run")
-				return
+			if (pending.isEmpty()) return
+			val existing = mutableMapOf<Long, String>()
+			for ((uid, name) in participants) memberProfileService.observeRequester(uid, name, groupId)
+			for (profile in memberProfileService.profiles(participants.keys.toList(), null)) {
+				val summary = profile.fields.firstOrNull { it.key == LLMGroupChatPolicy.OBSERVED_SUMMARY_KEY }
+				if (summary != null) existing[profile.qqUid] = summary.value
 			}
+			val profiles = if (participants.isEmpty()) emptyList() else
+				llmServices.generateObservedProfiles(pending, existing) ?: return
+			for (profile in profiles) {
+				memberProfileService.upsertField(
+					uid = profile.qqUid,
+					fieldKey = LLMGroupChatPolicy.OBSERVED_SUMMARY_KEY,
+					value = profile.summary,
+					category = LLMGroupChatPolicy.OBSERVED_USER_PROFILE_CATEGORY,
+					sourceName = "periodic-summary:group:$groupId",
+				)
+			}
+			if (!groupContextService.advanceProfileCursor(groupId, pending)) return
 			if (records.size < batchSize) return
 		}
 	}

@@ -16,11 +16,10 @@ class LLMRecentGroupMessagesTest {
 				record("onebot:2", 22, "同名", "第二个人发言", 2),
 				record("onebot:1", 11, "同名", "第一个人发言", 1),
 			),
-			currentMessageId = 3,
+			currentSourceId = "onebot:3",
 			currentUid = 11,
 		)!!
 		val recent = context.getAsJsonArray("recent_messages")
-		val participants = context.getAsJsonArray("recent_participants")
 
 		assertEquals("群摘要", context.get("facts").asString)
 		assertFalse(summary.has("recent_messages"))
@@ -32,23 +31,26 @@ class LLMRecentGroupMessagesTest {
 		assertEquals(22, recent[1].asJsonObject.get("qquid").asLong)
 		assertEquals(false, recent[1].asJsonObject.get("is_current_sender").asBoolean)
 		assertEquals("同名", recent[1].asJsonObject.get("nickname").asString)
-		assertEquals(2, participants.size())
-		assertEquals(22, participants[0].asJsonObject.get("qquid").asLong)
-		assertEquals(11, participants[1].asJsonObject.get("qquid").asLong)
 	}
 
 	@Test
-	fun `recent context keeps twenty messages and caps long text`() {
-		val messages = (25 downTo 1).map { number ->
-			record("onebot:$number", number.toLong(), "user$number", "x".repeat(700), number.toLong())
+	fun `prioritizes an old quote and its context within the combined prompt budget`() {
+		val quote = record("qq-official:old", 99, "引用用户", "旧决定", 1)
+		val neighbor = record("qq-official:neighbor", 98, "另一用户", "这周执行", 2)
+		val traffic = (25 downTo 3).map { number ->
+			record("qq-official:$number", number.toLong(), "user$number", "中".repeat(700), number.toLong())
 		}
-		val context = withRecentGroupMessages(JsonObject(), messages, null, 1)!!
+		val context = withRecentGroupMessages(
+			JsonObject().apply { addProperty("facts", "旧".repeat(240)) },
+			listOf(quote, neighbor) + traffic, "qq-official:25", 25, quote.sourceId,
+		)!!
 		val recent = context.getAsJsonArray("recent_messages")
-
-		assertEquals(20, recent.size())
-		assertEquals("onebot:6", recent[0].asJsonObject.get("source_id").asString)
-		assertEquals("onebot:25", recent[19].asJsonObject.get("source_id").asString)
-		assertEquals(500, recent[0].asJsonObject.get("text").asString.length)
+		assertEquals(quote.sourceId, recent[0].asJsonObject.get("source_id").asString)
+		assertEquals(true, recent[0].asJsonObject.get("quoted").asBoolean)
+		assertEquals(neighbor.sourceId, recent[1].asJsonObject.get("source_id").asString)
+		assertFalse(context.toString().contains("qq-official:25"))
+		kotlin.test.assertTrue(recent.size() <= 6)
+		kotlin.test.assertTrue(estimateLlmTextTokens(context.toString()) <= 1000)
 	}
 
 	private fun record(sourceId: String, uid: Long, name: String, content: String, time: Long) =

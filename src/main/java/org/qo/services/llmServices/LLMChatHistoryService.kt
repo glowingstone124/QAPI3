@@ -36,6 +36,33 @@ class LLMChatHistoryService(private val repository: LLMChatHistoryRepository) {
 		limit = limit.coerceIn(1, 30),
 	)
 
+	internal suspend fun quotedContext(groupId: Long, sourceId: String): List<LLMChatHistoryRecord> {
+		val anchor = repository.findBySource(groupId, sourceId) ?: return emptyList()
+		return listOf(anchor) + repository.neighbors(groupId, anchor, 1)
+	}
+
+	internal suspend fun searchContext(
+		groupId: Long,
+		query: String,
+		uid: Long?,
+		fromTime: Long?,
+		toTime: Long?,
+		limit: Int,
+	): List<LLMChatHistoryRecord> {
+		val hits = search(groupId, query, uid, fromTime, toTime, limit)
+		if (query.isBlank() || hits.isEmpty()) return hits
+		val neighbors = mutableListOf<LLMChatHistoryRecord>()
+		for (hit in hits.take(3)) {
+			neighbors += repository.neighbors(groupId, hit, 1).filter {
+				(fromTime == null || it.time >= fromTime) && (toTime == null || it.time <= toTime)
+			}
+		}
+		return (hits.take(3) + neighbors + hits.drop(3)).distinctBy { it.sourceId }.take(limit.coerceIn(1, 30))
+	}
+
+	internal suspend fun digestMessages(groupId: Long, fromTime: Long, untilTime: Long): List<LLMChatHistoryRecord> =
+		repository.digestMessages(groupId, fromTime, untilTime, 201)
+
 	suspend fun groupIdsForSummary(limit: Int): List<Long> = repository.findGroupIds(limit)
 
 	suspend fun messagesForSummary(

@@ -179,18 +179,16 @@ Related environment variables:
 - `LLM_STRIP_EMOJI`: set to `true` to remove emoji from upstream answers during output sanitization. Tool-call markup and emoticons are always removed.
 - `qapi.llm.web-allowed-origin-patterns`: comma-separated origin patterns allowed to request Web SSE chat. Defaults to `https://*.qoriginal.vip,http://localhost:*,http://127.0.0.1:*`; untrusted or missing origins are rejected for `stream=true` requests.
 - `qapi.cors.allowed-origins`: comma-separated CORS origins. The default explicitly includes `https://ai.qoriginal.vip` and `https://orin.qoriginal.vip` and retains the existing wildcard for compatibility. Set `QAPI_CORS_ALLOWED_ORIGINS` in production to replace the default with an exact origin list.
-- `LLM_GROUP_SUMMARY_ENABLED`: enable per-group rolling fact summaries, default `true`. When disabled, raw history is still archived for explicit search but is not automatically injected.
-- `LLM_GROUP_SUMMARY_MIN_PENDING_MESSAGES`: minimum un-summarized group messages before refreshing an existing rolling summary, default `30`. The initial summary is still created immediately.
-- `LLM_GROUP_SUMMARY_DIR`: persistent rolling-summary directory, default `data/llm/summaries`.
-- `LLM_GROUP_SUMMARY_MAX_CHARS`: maximum persisted summary characters per group, default `5000`.
-- `LLM_GROUP_SUMMARY_TIMEOUT_MS`: maximum time spent updating a summary; on timeout, the previous safe summary is retained and raw history is not injected, default `30000`.
-- `LLM_PERIODIC_SUMMARY_ENABLED`: enable archive-driven group and member summarization, default `true`.
-- `LLM_PERIODIC_SUMMARY_INTERVAL_MS`: delay between background summary runs, default `10800000` (3 hours).
-- `LLM_PERIODIC_SUMMARY_INITIAL_DELAY_MS`: startup delay before the first background run, default `120000` (2 minutes).
+- `LLM_GROUP_SUMMARY_ENABLED`: allow reading saved legacy group summaries for questions about earlier discussions, default `true`.
+- `LLM_GROUP_SUMMARY_DIR`: directory for legacy group summaries and the optional profile job's archive cursor, default `data/llm/summaries`.
+- `LLM_GROUP_SUMMARY_TIMEOUT_MS`: timeout for explicit group digests and optional observed profiles, default `30000`.
+- `LLM_PERIODIC_MEMBER_PROFILES_ENABLED`: set to `true` to update observed member profiles from the archive. The default is `false`. The previous `LLM_PERIODIC_SUMMARY_ENABLED` setting has been retired.
+- `LLM_PERIODIC_SUMMARY_INTERVAL_MS`: delay between background profile runs, default `10800000` (3 hours).
+- `LLM_PERIODIC_SUMMARY_INITIAL_DELAY_MS`: delay before the first background profile run, default `120000` (2 minutes).
 - `LLM_PERIODIC_SUMMARY_MAX_GROUPS`: maximum archived groups checked per run, default `1000`.
-- `LLM_PERIODIC_SUMMARY_BATCH_MESSAGES`: oldest-first message batch size per summary call, default `200`.
-- `LLM_PERIODIC_SUMMARY_MIN_MESSAGES`: minimum pending messages before a partial batch is summarized, default `80`.
-- `LLM_PERIODIC_SUMMARY_MAX_WAIT_MS`: maximum time the oldest message in a partial batch may wait before it is summarized even below the message threshold, default `7200000` (2 hours).
+- `LLM_PERIODIC_SUMMARY_BATCH_MESSAGES`: maximum oldest-first records examined per profile batch, default `200`.
+- `LLM_PERIODIC_SUMMARY_MIN_MESSAGES`: minimum pending records before processing a partial batch, default `80`.
+- `LLM_PERIODIC_SUMMARY_MAX_WAIT_MS`: age at which a partial batch can run below the message threshold, default `7200000` (2 hours).
 - `LLM_PERIODIC_SUMMARY_MAX_BATCHES_PER_GROUP`: catch-up batches processed for one group in a run, default `1`.
 - `LLM_HISTORY_TTL_MS`: how long an idle conversation stays cached in memory, default `1800000` (30 minutes). After eviction, its recent context and rolling summary reload from SQL on the next request.
 - `LLM_IMAGE_STORE_DIR`: durable directory for images referenced by archived AI turns, default `data/llm/images`. Keep this directory with the SQL database when moving or restoring QAPI.
@@ -200,7 +198,7 @@ Related environment variables:
 - `LLM_MEMBER_PROFILE_CONTEXT_MAX_FACTS`: maximum self-declared facts accepted from each member profile, default `16`.
 - `LLM_MEMBER_PROFILE_CONTEXT_MAX_CHARS`: maximum total qbot member-profile context characters, default `20000`.
 
-QQ group messages are archived in the `llm_chat_history` table through `POST /qo/asking/v1/chat/history`, using stable source IDs and `INSERT IGNORE` for idempotency. The periodic summarizer consumes this archive directly, so bot completion requests no longer carry the sliding raw `group_context`. The LLM can retrieve older, group-scoped records with the `search_chat_history` tool; results never cross group boundaries.
+QQ group messages are archived in `llm_chat_history` through `POST /qo/asking/v1/chat/history`, using stable source IDs for idempotency. QAPI3 attaches at most six recent group messages and caps the combined group history at approximately 1,000 input tokens. A quoted message and its neighbors take priority. For older discussions, `search_chat_history` retrieves scoped matches and nearby messages from the archive. A QQ user can ask for a digest with qbot's `.summary` or `.summary yesterday` command. Digests are generated on demand and cached by group and calendar date (Asia/Shanghai).
 
 Completed AI turns from Web, QQ, and Minecraft are written to `llm_conversation_turns` before the request finishes. The compact recent context and rolling summary are written to `llm_conversation_state`, so a QAPI restart or memory-cache eviction can resume a conversation. The full turn archive remains in SQL even after older turns are summarized; explicitly deleting a Web conversation removes its archive, resumable context, and stored images. Synced messages from nodes, Web chat, and system notices are written to `messages`; a normal shutdown flushes pending messages. Existing short `messages.message` columns are expanded on first use so long messages can be archived. `GET /qo/msglist/public` excludes system notices (`from=2`).
 - `LLM_TOOLS_ENABLED`: enable QAPI's other local function tools, default `true`; Web Search remains available when disabled.

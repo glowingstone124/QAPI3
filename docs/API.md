@@ -416,6 +416,8 @@ Web Chat 可设置 `tool_execution:"client"`，同时提交 `tools`（OpenAI fun
 
 Body 与 Chat Completions 相同。QQ Bot 固定使用 `none`，不能由用户请求开启思考。
 
+可选请求字段 `qbot_message_source_id` 和 `qbot_reply_source_id` 对应当前消息与被引用消息在归档中的 `sourceId`，仅用于 Bot 群聊。服务端据此排除当前消息，并优先附上同群的引用及相邻消息。
+
 ### Minecraft 对话
 
 `POST /qo/asking/v1/chat/completions/minecraft`
@@ -454,7 +456,17 @@ Body：
 }
 ```
 
-`uid` 仍作为旧 qbot 的兼容字段接受；新客户端应发送 `qquid`。归档消息由后台 summary 任务增量生成群摘要和人物画像，无需等待 Bot 对话请求。
+旧 qbot 可以传 `uid`，新客户端应发送 `qquid`。历史消息供对话按需检索。自动提取成员画像默认关闭，可通过 `LLM_PERIODIC_MEMBER_PROFILES_ENABLED=true` 单独启用。
+
+### 按需生成群摘要
+
+`POST /qo/asking/v1/chat/history/summary?period=today`
+
+- 接受 Bot 节点令牌，要求正数 `X-QQ-Group-ID` 和 `X-QQ-UID`。
+- `period` 支持 `today` 和 `yesterday`，按北京时间计算，默认 `today`。
+- 成功返回 `date`、`summary`、`messages_used`、`partial` 和 `cached`。对话较多时最多采用最近 200 条且受输入预算限制，此时 `partial` 表示只覆盖部分记录。当天没有归档时 `messages_used` 为 0。
+- 同群、同日期的结果在进程内共享。生成后五分钟内复用已缓存的结果，之后只在相关归档更新时重新生成。模型用量按 `on-demand-group-summary` 记入系统用量。
+
 
 ### 旧版 SSE
 
@@ -475,7 +487,7 @@ Responses 路径的非流式与 SSE 请求均可调用：
 - `get_player_rankings`
 - `query_metro_lines`
 - `search_minecraft_knowledge`
-- `search_chat_history`
+- `search_chat_history`：按当前群、成员和时间范围检索。多个关键词用空格分隔，结果可附上命中的上下文消息。
 - `add_memory`
 - `search_memory`
 - `forget_memory`

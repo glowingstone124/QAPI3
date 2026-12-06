@@ -3,6 +3,7 @@ package org.qo.services.llmServices
 import com.google.gson.JsonArray
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
+import kotlinx.coroutines.CancellationException
 import com.google.gson.JsonParser
 import kotlinx.coroutines.launch
 import org.qo.services.messageServices.Message
@@ -63,25 +64,31 @@ internal suspend fun LLMServices.normalizeRequest(
 	val effectiveGroupContext = groupContext ?: requester
 		?.takeIf { it.source == "minecraft" }
 		?.let { buildSyncedChatContext() }
-	val preparedGroupContext = groupContextService.buildContext(
-		groupId = requester?.groupId,
-		groupContext = effectiveGroupContext,
-		currentQuestion = userQuestion,
-		currentUid = requester?.uid,
-		summarize = ::summarizeGroupContext,
-	)
-	val recentGroupMessages = requester
-		?.takeIf { it.source == LLMSource.QQ.value && it.groupId != null }
-		?.let { current ->
-			runCatching { chatHistoryService.search(current.groupId!!, "", limit = 24) }
-				.onFailure { println("[LLM] recent group messages lookup failed: ${it.message}") }
-				.getOrDefault(emptyList())
+	val currentSourceId = consumeQBotSourceId(obj, "qbot_message_source_id", requester)
+		?: requester?.messageId?.let { "onebot:$it" }
+	val quotedSourceId = consumeQBotSourceId(obj, "qbot_reply_source_id", requester)
+	val groupId = requester?.groupId
+	val preparedGroupContext = groupContextService.buildContext(groupId, asksAboutGroupHistory(userQuestion))
+	val recentGroupMessages = if (groupId != null && requester.source == LLMSource.QQ.value) {
+		try {
+			val quoted = quotedSourceId?.let { chatHistoryService.quotedContext(groupId, it) }.orEmpty()
+			quoted + chatHistoryService.search(groupId, "", limit = 8)
+		} catch (error: CancellationException) {
+			throw error
+		} catch (error: Exception) {
+			println("[LLM] recent group messages lookup failed: ${error.javaClass.simpleName}")
+			contextMessageRecords(groupId, groupContext)
 		}
+	} else if (groupId != null) {
+		contextMessageRecords(groupId, effectiveGroupContext)
+	} else emptyList()
 	val groupConversationContext = withRecentGroupMessages(
 		preparedGroupContext,
-		recentGroupMessages.orEmpty(),
-		requester?.messageId,
+		recentGroupMessages,
+		currentSourceId,
 		requester?.uid,
+		quotedSourceId,
+		userQuestion,
 	)
 	val profileUids = participantUids(memberMemories, effectiveGroupContext, requester?.uid)
 	val storedProfiles = try {
@@ -124,6 +131,31 @@ internal suspend fun LLMServices.normalizeRequest(
 		clientTools = clientTools,
 		botReplyMessages = botReplyMessages,
 	)
+}
+
+private val groupHistoryQuestion = Regex("之前|上次|昨天|前天|以前|聊过|说过|提过|讨论过|历史记录|earlier|yesterday|last time", RegexOption.IGNORE_CASE)
+
+private fun asksAboutGroupHistory(question: String): Boolean = groupHistoryQuestion.containsMatchIn(question)
+
+private fun consumeQBotSourceId(obj: JsonObject, key: String, requester: LLMServices.LLMRequester?): String? {
+	val value = obj.remove(key)?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString
+	if (requester?.source != LLMSource.QQ.value || requester.groupId == null) return null
+	return value?.takeIf { it.length in 1..80 && (it.startsWith("onebot:") || it.startsWith("qq-official:")) }
+}
+
+private fun contextMessageRecords(groupId: Long, context: JsonArray?): List<LLMChatHistoryRecord> {
+	if (context == null) return emptyList()
+	return context.asList().asReversed().take(8).mapIndexedNotNull { index, item ->
+		val message = item.takeIf { it.isJsonObject }?.asJsonObject ?: return@mapIndexedNotNull null
+		fun field(key: String): String? = message.get(key)?.takeIf { it.isJsonPrimitive }?.asString
+		val uid = (field("qquid") ?: field("uid"))?.toLongOrNull() ?: 0L
+		val text = field("content")?.takeIf { it.isNotBlank() } ?: return@mapIndexedNotNull null
+		LLMChatHistoryRecord(
+			field("source_id") ?: field("sourceId") ?: "context:$index",
+			groupId, uid, field("name").orEmpty().take(80), text,
+			field("time")?.toLongOrNull() ?: 0L, 0L,
+		)
+	}
 }
 
 internal suspend fun LLMServices.enrichMessages(

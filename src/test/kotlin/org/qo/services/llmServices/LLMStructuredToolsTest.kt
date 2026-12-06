@@ -110,14 +110,14 @@ class LLMStructuredToolsTest {
 	fun `chat history keeps timestamp normalization defaults and output truncation`(): Unit = runBlocking {
 		val history = Mockito.mock(LLMChatHistoryService::class.java)
 		val message = LLMChatHistoryRecord("onebot:1", 7, 42, "Alice", "x".repeat(1200), 1, 1)
-		Mockito.`when`(history.search(7, "topic", null, 1_700_000_000_000, 1_700_000_001_000, 12)).thenReturn(listOf(message))
+		Mockito.`when`(history.searchContext(7, "topic", null, 1_700_000_000_000, 1_700_000_001_000, 12)).thenReturn(listOf(message))
 
 		val result = execute(SearchChatHistoryTool(history), """{"query":" topic ","uid":null,"from_time":1700000000,"to_time":1700000001000,"limit":null}""")
 
 		assertEquals(7, result.get("group_id").asInt)
 		assertEquals(1, result.get("returned").asInt)
 		assertEquals(1000, result.getAsJsonArray("messages")[0].asJsonObject.get("content").asString.length)
-		Mockito.verify(history).search(7, "topic", null, 1_700_000_000_000, 1_700_000_001_000, 12)
+		Mockito.verify(history).searchContext(7, "topic", null, 1_700_000_000_000, 1_700_000_001_000, 12)
 	}
 
 	@Test

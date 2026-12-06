@@ -252,7 +252,7 @@ class LLMController(
 		@RequestHeader("X-QQ-Group-ID", required = false) qqGroupId: Long?,
 		@RequestHeader("X-QQ-Group-Name", required = false) qqGroupName: String?,
 		@RequestHeader("X-QQ-Name", required = false) qqName: String?,
-		@RequestHeader("X-QQ-Message-ID", required = false) qqMessageId: Long?,
+		@RequestHeader("X-QQ-Message-ID", required = false) qqMessageId: String?,
 		@RequestHeader("X-Request-ID", required = false) requestId: String?,
 		@RequestParam(name = "model", required = false, defaultValue = "fast") model: String = "fast",
 		@RequestBody body: String,
@@ -272,7 +272,7 @@ class LLMController(
 				qqUid = qqUid,
 				qqGroupId = qqGroupId,
 				qqName = qqName,
-				qqMessageId = qqMessageId,
+				qqMessageId = qqMessageId?.toLongOrNull(),
 				model = model,
 				clientRequestId = requestId,
 				qqGroupName = qqGroupName,
@@ -306,6 +306,21 @@ class LLMController(
 			)
 		}
 		return jsonResponse(result.body, HttpStatus.valueOf(result.status), result.quota)
+	}
+
+	@PostMapping("/v1/chat/history/summary", produces = [MediaType.APPLICATION_JSON_VALUE])
+	suspend fun summarizeBotHistory(
+		@RequestHeader("token", required = false) token: String?,
+		@RequestHeader(HttpHeaders.AUTHORIZATION, required = false) authorization: String?,
+		@RequestHeader("X-QQ-Group-ID") groupId: Long,
+		@RequestHeader("X-QQ-UID") uid: Long,
+		@RequestParam(name = "period", defaultValue = "today") period: String,
+	): ResponseEntity<String> {
+		val requestToken = AuthTokens.resolve(token, authorization)
+			?: return jsonResponse(llmServices.errorJson("invalid_token", "缺少或无效的令牌"), HttpStatus.UNAUTHORIZED)
+		rejectIfTa(requestToken)?.let { return it }
+		val result = llmServices.summarizeBotHistory(requestToken, groupId, uid, period)
+		return jsonResponse(result.body, HttpStatus.valueOf(result.status))
 	}
 
 	@PostMapping("/v1/chat/rating", produces = [MediaType.APPLICATION_JSON_VALUE])

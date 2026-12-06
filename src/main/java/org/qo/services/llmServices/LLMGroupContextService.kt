@@ -1,9 +1,10 @@
 package org.qo.services.llmServices
 
 import com.google.gson.GsonBuilder
-import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.springframework.stereotype.Service
@@ -18,16 +19,12 @@ import java.util.concurrent.ConcurrentHashMap
 class LLMGroupContextService() {
 	internal data class Config(
 		val summaryDir: Path,
-		val summaryMaxChars: Int,
 		val summaryEnabled: Boolean,
-		val summaryMinPendingMessages: Int = 30,
 	)
 
 	private var config = Config(
 		summaryDir = Path.of(System.getenv("LLM_GROUP_SUMMARY_DIR") ?: "data/llm/summaries"),
-		summaryMaxChars = readInt("LLM_GROUP_SUMMARY_MAX_CHARS", 5000).coerceAtLeast(500),
 		summaryEnabled = readBoolean("LLM_GROUP_SUMMARY_ENABLED", true),
-		summaryMinPendingMessages = readInt("LLM_GROUP_SUMMARY_MIN_PENDING_MESSAGES", 30).coerceIn(1, 2000),
 	)
 	private val gson = GsonBuilder().disableHtmlEscaping().setPrettyPrinting().create()
 	private val states = ConcurrentHashMap<Long, SummaryState>()
@@ -37,134 +34,42 @@ class LLMGroupContextService() {
 		this.config = config
 	}
 
-	suspend fun buildContext(
-		groupId: Long?,
-		groupContext: JsonArray?,
-		currentQuestion: String,
-		currentUid: Long?,
-		summarize: suspend (existingSummary: String?, messages: List<GroupChatEntry>) -> String?,
-	): JsonObject? {
+	internal suspend fun buildContext(groupId: Long?, includeSavedSummary: Boolean): JsonObject? {
 		if (groupId == null) return null
-		if (!config.summaryEnabled) return unavailableContext()
-		val parsed = parseEntries(groupContext).toMutableList()
-		removeDuplicatedCurrentQuestion(parsed, currentQuestion, currentUid)
-
-		val summary = if (parsed.isEmpty()) {
-			currentSummary(groupId)
-		} else {
-			updateSummary(
-				groupId = groupId,
-				older = parsed,
-				minPendingMessages = config.summaryMinPendingMessages,
-				summarize = summarize,
-			)
-		} ?: return unavailableContext()
-		return formatContext(summary)
+		val summary = if (includeSavedSummary && config.summaryEnabled) {
+			withContext(Dispatchers.IO) {
+				locks.computeIfAbsent(groupId) { Mutex() }.withLock {
+					state(groupId).summary.takeIf { it.isNotBlank() }
+				}
+			}
+		} else null
+		return summary?.let { formatContext(takeLlmTokenPrefix(it, 240)) } ?: unavailableContext()
 	}
 
-	suspend fun updateFromArchive(
-		groupId: Long,
-		records: List<LLMChatHistoryRecord>,
-		summarize: suspend (existingSummary: String?, messages: List<GroupChatEntry>) -> String?,
-	): String? {
-		if (!config.summaryEnabled || records.isEmpty()) return null
-		return updateSummary(
-			groupId,
-			records.map { record ->
-				GroupChatEntry(
-					uid = record.uid.toString(),
-					name = record.name,
-					content = record.content,
-					time = record.time,
-					sourceId = record.sourceId,
-					archiveId = record.archiveId,
-				)
-			},
-			summarize = summarize,
-		)
-	}
-
-	suspend fun summaryCursor(groupId: Long): GroupSummaryCursor =
+	internal suspend fun summaryCursor(groupId: Long): GroupSummaryCursor =
 		locks.computeIfAbsent(groupId) { Mutex() }.withLock {
-			val state = states.computeIfAbsent(groupId) { readState(groupId) ?: SummaryState() }
+			val state = state(groupId)
 			GroupSummaryCursor(state.lastSummarizedArchiveId, state.lastSummarizedTime)
 		}
 
-	private suspend fun currentSummary(groupId: Long): String? =
+	internal suspend fun advanceProfileCursor(groupId: Long, records: List<LLMChatHistoryRecord>): Boolean =
 		locks.computeIfAbsent(groupId) { Mutex() }.withLock {
-			states.computeIfAbsent(groupId) { readState(groupId) ?: SummaryState() }
-				.summary
-				.takeIf { it.isNotBlank() }
-		}
-
-	private fun parseEntries(groupContext: JsonArray?): List<GroupChatEntry> {
-		if (groupContext == null) return emptyList()
-		return groupContext.mapNotNull { item ->
-			val obj = item.takeIf { it.isJsonObject }?.asJsonObject ?: return@mapNotNull null
-			val content = obj.get("content")?.takeIf { !it.isJsonNull }?.asString?.trim().orEmpty()
-			if (content.isBlank()) return@mapNotNull null
-			GroupChatEntry(
-				uid = obj.get("uid")?.takeIf { !it.isJsonNull }?.asString ?: "unknown",
-				name = obj.get("name")?.takeIf { !it.isJsonNull }?.asString ?: "unknown",
-				content = content,
-				time = obj.get("time")?.takeIf { !it.isJsonNull }?.asLong ?: 0L,
-				sourceId = obj.get("source_id")?.takeIf { !it.isJsonNull }?.asString,
+			val current = state(groupId)
+			val last = records.maxBy { it.archiveId }
+			if (last.archiveId <= current.lastSummarizedArchiveId) return@withLock false
+			val updated = current.copy(
+				lastSummarizedArchiveId = last.archiveId,
+				lastSummarizedTime = maxOf(current.lastSummarizedTime, records.maxOf { it.time }),
+				lastSummarizedSourceId = last.sourceId,
+				updatedAt = System.currentTimeMillis(),
 			)
+			if (!writeState(groupId, updated)) return@withLock false
+			states[groupId] = updated
+			true
 		}
-	}
 
-	private fun removeDuplicatedCurrentQuestion(entries: MutableList<GroupChatEntry>, question: String, uid: Long?) {
-		val last = entries.lastOrNull() ?: return
-		val normalizedQuestion = normalizeText(question)
-		val normalizedLast = normalizeText(last.content)
-		val sameUser = uid == null || last.uid == uid.toString()
-		if (sameUser && normalizedQuestion.isNotBlank() &&
-			(normalizedLast == normalizedQuestion || normalizedLast.endsWith(normalizedQuestion))) {
-			entries.removeLast()
-		}
-	}
-
-	private suspend fun updateSummary(
-		groupId: Long,
-		older: List<GroupChatEntry>,
-		minPendingMessages: Int = 1,
-		summarize: suspend (String?, List<GroupChatEntry>) -> String?,
-	): String? = locks.computeIfAbsent(groupId) { Mutex() }.withLock {
-		val state = states.computeIfAbsent(groupId) { readState(groupId) ?: SummaryState() }
-		val cursorIndex = state.lastSummarizedSourceId?.let { id -> older.indexOfLast { it.sourceId == id } } ?: -1
-		val pending = if (state.lastSummarizedArchiveId > 0 && older.any { it.archiveId > 0 }) {
-			older.filter { it.archiveId > state.lastSummarizedArchiveId }
-		} else if (cursorIndex >= 0) {
-			older.drop(cursorIndex + 1)
-		} else {
-			// Legacy summaries only have a timestamp. Include the boundary so
-			// same-timestamp messages cannot be silently lost during migration.
-			if (older.any { it.sourceId != null }) {
-				older.filter { it.time <= 0L || it.time >= state.lastSummarizedTime }
-			} else {
-				older.filter { it.time <= 0L || it.time > state.lastSummarizedTime }
-			}
-		}
-		if (pending.isNotEmpty() && (state.summary.isBlank() || pending.size >= minPendingMessages)) {
-			val updated = runCatching { summarize(state.summary.takeIf { it.isNotBlank() }, pending) }
-				.getOrNull()
-				?.trim()
-				?.take(config.summaryMaxChars)
-				?.takeIf { it.isNotBlank() }
-			if (updated != null) {
-				state.summary = updated
-				state.lastSummarizedTime = maxOf(state.lastSummarizedTime, pending.maxOfOrNull { it.time } ?: 0L)
-				state.lastSummarizedArchiveId = maxOf(
-					state.lastSummarizedArchiveId,
-					pending.maxOfOrNull { it.archiveId } ?: 0L,
-				)
-				pending.lastOrNull()?.sourceId?.let { state.lastSummarizedSourceId = it }
-				state.updatedAt = System.currentTimeMillis()
-				writeState(groupId, state)
-			}
-		}
-		state.summary.takeIf { it.isNotBlank() }
-	}
+	private fun state(groupId: Long): SummaryState =
+		states.computeIfAbsent(groupId) { readState(groupId) ?: SummaryState() }
 
 	private fun formatContext(summary: String): JsonObject {
 		return JsonObject().apply {
@@ -198,7 +103,7 @@ class LLMGroupContextService() {
 		}.getOrNull()
 	}
 
-	private fun writeState(groupId: Long, state: SummaryState) {
+	private fun writeState(groupId: Long, state: SummaryState): Boolean =
 		runCatching {
 			val path = statePath(groupId)
 			Files.createDirectories(path.parent)
@@ -215,38 +120,23 @@ class LLMGroupContextService() {
 				.getOrElse { Files.move(temp, path, REPLACE_EXISTING) }
 		}.onFailure {
 			println("[LLM] failed to persist group summary for $groupId: ${it.message}")
-		}
-	}
+		}.isSuccess
 
 	private fun statePath(groupId: Long): Path = config.summaryDir.resolve("$groupId.json").normalize()
 
-	private fun normalizeText(text: String): String = text.trim().replace(Regex("\\s+"), " ")
-
 	private data class SummaryState(
-		var summary: String = "",
-		var lastSummarizedTime: Long = 0L,
-		var lastSummarizedSourceId: String? = null,
-		var lastSummarizedArchiveId: Long = 0L,
-		var updatedAt: Long = 0L,
+		val summary: String = "",
+		val lastSummarizedTime: Long = 0L,
+		val lastSummarizedSourceId: String? = null,
+		val lastSummarizedArchiveId: Long = 0L,
+		val updatedAt: Long = 0L,
 	)
 
 	private companion object {
-		fun readInt(name: String, defaultValue: Int): Int =
-			System.getenv(name)?.trim()?.toIntOrNull() ?: defaultValue
-
 		fun readBoolean(name: String, defaultValue: Boolean): Boolean =
 			System.getenv(name)?.trim()?.lowercase()?.toBooleanStrictOrNull() ?: defaultValue
 	}
 }
-
-data class GroupChatEntry(
-	val uid: String,
-	val name: String,
-	val content: String,
-	val time: Long,
-	val sourceId: String? = null,
-	val archiveId: Long = 0L,
-)
 
 data class GroupSummaryCursor(
 	val archiveId: Long,

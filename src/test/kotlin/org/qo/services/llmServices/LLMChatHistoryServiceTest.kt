@@ -72,6 +72,24 @@ class LLMChatHistoryServiceTest {
 		assertEquals("第二条", result.single().content)
 	}
 
+	@Test
+	fun `quote and search neighbors stay in their group and respect time bounds`() = runBlocking {
+		service.archiveGroupContext(100, JsonArray().apply {
+			add(message("before", 1, "Alice", "范围外", 1_700_000_000L))
+			add(message("anchor", 2, "Bob", "最终决定", 1_700_000_001L))
+			add(message("after", 3, "Clara", "周五交付", 1_700_000_002L))
+		})
+		service.archiveGroupContext(200, JsonArray().apply {
+			add(message("anchor", 4, "Dave", "其他群", 1_700_000_001L))
+		})
+
+		val quoted = service.quotedContext(100, "anchor")
+		assertEquals(listOf("anchor", "before", "after"), quoted.map { it.sourceId })
+		val found = service.searchContext(100, "决定", 2, 1_700_000_001_000L, null, 12)
+		assertEquals(listOf("anchor", "after"), found.map { it.sourceId })
+		assertTrue(service.quotedContext(201, "anchor").isEmpty())
+	}
+
 	private fun message(sourceId: String, uid: Long, name: String, content: String, time: Long): JsonObject = JsonObject().apply {
 		addProperty("sourceId", sourceId)
 		addProperty("uid", uid)
@@ -106,6 +124,18 @@ class LLMChatHistoryServiceTest {
 			.filter { toTime == null || it.time <= toTime }
 			.sortedByDescending { it.time }
 			.take(limit)
+
+		override suspend fun findBySource(groupId: Long, sourceId: String) = records[groupId to sourceId]
+
+		override suspend fun neighbors(groupId: Long, anchor: LLMChatHistoryRecord, perSide: Int): List<LLMChatHistoryRecord> {
+			val group = records.values.filter { it.groupId == groupId }.sortedBy { it.time }
+			val before = group.filter { it.time < anchor.time }.takeLast(perSide)
+			val after = group.filter { it.time > anchor.time }.take(perSide)
+			return before + after
+		}
+
+		override suspend fun digestMessages(groupId: Long, fromTime: Long, untilTime: Long, limit: Int) =
+			records.values.filter { it.groupId == groupId && it.time in fromTime..<untilTime }.take(limit)
 
 		override suspend fun findGroupIds(limit: Int): List<Long> = records.values
 			.map { it.groupId }

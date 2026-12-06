@@ -78,32 +78,18 @@ internal fun estimateLlmTextTokens(text: String): Int {
 	return tokens.coerceAtLeast(1)
 }
 
-internal fun LLMServices.fitSummaryInput(
-	existingSummary: String?,
-	messages: List<GroupChatEntry>,
-	instruction: String,
-	contextWindow: Int,
-	outputTokens: Int,
-): String {
-	val inputBudget = (
-		contextWindow - outputTokens - estimateTextTokens(instruction) - 16
-	).coerceAtLeast(1)
-	var selectedMessages = messages
-	while (selectedMessages.size > 1 && estimateTextTokens(summaryInputText(existingSummary, selectedMessages)) > inputBudget) {
-		selectedMessages = selectedMessages.drop(1)
+internal fun takeLlmTokenPrefix(text: String, maxTokens: Int): String {
+	if (maxTokens < 1) return ""
+	if (estimateLlmTextTokens(text) <= maxTokens) return text
+	var low = 0
+	var high = text.length
+	while (low < high) {
+		val middle = low + (high - low + 1) / 2
+		if (estimateLlmTextTokens(text.substring(0, middle)) <= maxTokens) low = middle
+		else high = middle - 1
 	}
-	return clipTextToTokens(summaryInputText(existingSummary, selectedMessages), inputBudget)
-}
-
-internal fun LLMServices.summaryInputText(existingSummary: String?, messages: List<GroupChatEntry>): String = buildString {
-	if (!existingSummary.isNullOrBlank()) {
-		append("已有摘要：\n").append(existingSummary).append("\n\n")
-	}
-	append("需要合并的新消息：\n")
-	append(messages.joinToString("\n") { entry ->
-		val prefix = if (entry.time > 0) "[${entry.time}] " else ""
-		"$prefix${entry.name}(${entry.uid}): ${entry.content}"
-	})
+	if (low > 0 && Character.isHighSurrogate(text[low - 1])) low--
+	return text.substring(0, low)
 }
 
 internal fun LLMServices.clipTextToTokens(text: String, maxTokens: Int): String {

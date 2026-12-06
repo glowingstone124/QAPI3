@@ -181,6 +181,9 @@ internal suspend fun LLMServices.postSummaryUpstream(source: String, body: Strin
             debugPrompt(source,outgoing)
         }
         val usage=parseUsage(result.second)
+        if (usage != null) {
+            println("[LLM] summary usage source=$source input=${usage.promptTokens} output=${usage.completionTokens} cached=${usage.cacheHitTokens}")
+        }
         val cost=if(usage?.promptTokens!=null && usage.completionTokens!=null)
             pricing.cost(usage.promptTokens.toLong(),usage.completionTokens.toLong(),(usage.cacheHitTokens ?: 0).toLong())
             else if(result.first !in 200..299) java.math.BigDecimal.ZERO else null
