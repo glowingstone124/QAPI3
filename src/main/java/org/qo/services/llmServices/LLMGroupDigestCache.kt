@@ -62,6 +62,9 @@ internal suspend fun LLMServices.summarizeBotHistory(
 	if (uid <= 0 || uid in blockedQqUids) {
 		return LLMNonStreamResult(403, errorJson("blocked_user", "该用户暂时不能使用此功能"))
 	}
+	if (uid !in providers.current().adminUids) {
+		return LLMNonStreamResult(403, errorJson("admin_required", "仅管理员可调用群摘要"))
+	}
 	if (groupId <= 0 || period !in setOf("today", "yesterday")) {
 		return LLMNonStreamResult(400, errorJson("bad_request", "群摘要支持 today 或 yesterday"))
 	}

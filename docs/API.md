@@ -463,6 +463,7 @@ Body：
 `POST /qo/asking/v1/chat/history/summary?period=today`
 
 - 接受 Bot 节点令牌，要求正数 `X-QQ-Group-ID` 和 `X-QQ-UID`。
+- `X-QQ-UID` 必须在 provider 配置的 `adminUids` 中。官方 QQ 模式使用 qbot 派生的内部 `qquid`。未列入名单的用户收到 `403 admin_required`，读取缓存摘要同样需要该权限。
 - `period` 支持 `today` 和 `yesterday`，按北京时间计算，默认 `today`。
 - 成功返回 `date`、`summary`、`messages_used`、`partial` 和 `cached`。对话较多时最多采用最近 200 条且受输入预算限制，此时 `partial` 表示只覆盖部分记录。当天没有归档时 `messages_used` 为 0。
 - 同群、同日期的结果在进程内共享。生成后五分钟内复用已缓存的结果，之后只在相关归档更新时重新生成。模型用量按 `on-demand-group-summary` 记入系统用量。
