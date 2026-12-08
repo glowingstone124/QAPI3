@@ -499,6 +499,8 @@ Responses 路径的非流式与 SSE 请求均可调用：
 - `get_user_quota`：查询当前用户的每周 Units、Paid Credits、每周上限、重置时间及账户类型（QO 绑定用户/游客），若为游客还会附带加入 QO 获取更多额度的提示。
 - `set_msg_emoji_like`：为群消息设置表情回应（贴一贴）。`emoji_id` 支持语义名或数字 ID，当前支持 `monkey_head`（128053，🐵）与 `laugh_8`（521，狂笑之八，用于嘲笑、附和等场景）。需配置 `QBOT_ENDPOINT` 与 `QBOT_TOKEN` 指向 qbot。
 
+qbot 从进程工作目录的 `permissions.json` 读取逐群权限。按目标群分别授予 `action_text`、`action_image` 与 `reaction` 才能使用对应受信接口；未获授权的群调用返回 HTTP `403`。
+
 ### LLM 配置
 
 `imageGeneration` 单独配置图片生成端点、token、模型、尺寸和质量。`complexity` 是可选的服务端配置，省略时出站请求不包含此字段；对话模型的工具参数不会启用或覆盖它。使用第三方转发端点时，应先确认该端点实际支持此参数再配置。

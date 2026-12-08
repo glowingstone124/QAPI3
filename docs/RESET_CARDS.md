@@ -38,7 +38,7 @@ Known pending Usage is reconciled and zombie pending requests are refunded using
 
 ## QQ 群命令
 
-qbot 在受支持的群（`INTERACTIVE_GROUP_IDS`，见 qbot 配置）中收到 `.reset` 时调用本端点，为发送者消耗一张 reset 卡。
+qbot 在 `permissions.json` 中授予 `reset_card` 权限的群收到 `.reset` 时调用本端点，为发送者消耗一张 reset 卡。
 
 `POST /qo/asking/v1/reset-cards/bot`
 
