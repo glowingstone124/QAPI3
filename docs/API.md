@@ -346,7 +346,7 @@ Web、QQ Bot 和 Minecraft 在认证后归一到同一个 QQ UID，共享 Weekly
 - 请求失败、流提前结束、客户端取消会退款。成功后缺失真实 Usage 或结算失败，预留转为 `pending`，保留余额并等待对账。
 - `GET /qo/authorization/account/kotshi` 提供账户额度（每周免费余额与独立 `paid_credits`）、所有渠道的今日汇总和最近 20 条调用记录（不限今日）。记录返回 `source`、状态、token 用量和时间，不返回具体 `model` 或 `mode`；查询仅限当前登录用户。玩家资料的隐私开关与原接口保持兼容。
 
-个人周额度按 `qapi.llm.personal-weekly-percent`（默认 80）乘以配置的基数：正式账号 `qapi.llm.weekly-limit`（240）、访客 `qapi.llm.guest-weekly-limit`（160）。期间活动倍率也参与有效周额度的计算。开启 `qapi.llm.guest-five-hour.enabled` 后，用同一 QQ 首次成功扣额时开始一个连续五小时的固定窗口，下一次成功扣额在过期后开启新窗口。访客上限取本人有效周额度的 20%，四舍五入到整 Units（默认 26）。额度查询、账户设置和结算结果的原有周字段保持原义，并在 quota 对象内返回：
+个人周额度按 `qapi.llm.personal-weekly-percent`（默认 80）乘以配置的基数：正式账号 `qapi.llm.weekly-limit`（240）、访客 `qapi.llm.guest-weekly-limit`（160）。期间活动倍率也参与有效周额度的计算。访客五小时限额默认开启（`qapi.llm.guest-five-hour.enabled=true`）。同一 QQ 首次成功扣额时开启五小时固定窗口；过期后，下次成功扣额会开启新窗口。访客上限取本人有效周额度的 20%，四舍五入到整 Units（默认 26）。额度查询、账户设置和结算结果的原有周字段保持原义，并在 quota 对象内返回：
 - 访客：`"quota_5h":{"exempt":false,"limit":26,"used":0,"remaining":26,"reset_at":null}`；开始后 `reset_at` 为 Unix 秒。
 - 正式 QO：`"quota_5h":{"exempt":true}`。开关关闭时省略该对象。
 

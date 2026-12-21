@@ -153,7 +153,7 @@ open class LLMDailyQuotaService @Autowired constructor(
 	@Value("\${qapi.llm.group-weekly-limit:500}") configuredGroupWeeklyLimit: Int = 500,
 	@Value("\${qapi.llm.pilot-quota-groups:none}") configuredPilotQuotaGroups: String = System.getenv("LLM_PILOT_QUOTA_GROUP_IDS") ?: "none",
 	@param:Value("\${qapi.llm.personal-weekly-percent:80}") private val personalWeeklyPercent: Int = 80,
-	@param:Value("\${qapi.llm.guest-five-hour.enabled:false}") private val guestWindowEnabled: Boolean = false,
+	@param:Value("\${qapi.llm.guest-five-hour.enabled:true}") private val guestWindowEnabled: Boolean = true,
 ) {
 	init { require(personalWeeklyPercent in 1..100) }
 

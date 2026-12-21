@@ -141,6 +141,7 @@ class LLMDispatchTest {
 			val stream = f.service.dispatchStreamChat(body, "token", "fast", "guest-stream")
 			assertEquals(429, stream.status)
 			assertTrue(stream.chunks.toList().single().contains(GUEST_WINDOW_CODE))
+			assertEquals(listOf(16, 16, 16), f.store.guestWindowLimits)
 			assertEquals(0, f.requests)
 			assertTrue(f.history().isEmpty())
 		}
@@ -384,8 +385,20 @@ class LLMDispatchTest {
 		var status = LLMQuotaStatus.ACCEPTED
 		var refunds = 0
 		val settlements = mutableListOf<AiQuotaUsage>()
+		val guestWindowLimits = mutableListOf<Int>()
 		override suspend fun reserve(quotaKey: String, requestKey: String, limit: Int, expiresAtEpochSeconds: Long) =
 			LLMQuotaStoreDecision(status, 1)
+		override suspend fun reserveUnits(
+			principal: LLMPrincipal, quotaKey: String, requestKey: String, limit: Int,
+			expiresAt: Long, units: Int, mode: String, provider: String, model: String,
+			estimatedCost: java.math.BigDecimal, groupId: Long?, groupLimit: Int, window: GuestWindowPolicy?,
+		): LLMQuotaStoreDecision {
+			window?.let { guestWindowLimits.add(it.limit) }
+			val decision = reserve(quotaKey, requestKey, limit, expiresAt)
+			return if (window != null && status == LLMQuotaStatus.FIVE_HOUR_EXCEEDED) {
+				decision.copy(fiveHour = FiveHourQuota(window.limit, window.limit.toLong()))
+			} else decision
+		}
 		override suspend fun used(quotaKey: String): Int = 0
 		override suspend fun refund(reservation: LLMQuotaReservation): Int = 0.also { refunds++ }
 		override suspend fun settle(reservation: LLMQuotaReservation, usage: AiQuotaUsage): LLMQuotaView {

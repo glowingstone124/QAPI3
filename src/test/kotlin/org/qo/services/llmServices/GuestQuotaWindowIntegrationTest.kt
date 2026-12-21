@@ -8,7 +8,10 @@ import org.qo.TestApiApplication
 import org.qo.datas.R2dbcDatabaseConfiguration
 import org.qo.datas.ReactiveDatabase
 import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.autoconfigure.AutoConfigurations
+import org.springframework.boot.autoconfigure.context.PropertyPlaceholderAutoConfiguration
 import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.boot.test.context.runner.ApplicationContextRunner
 import java.math.BigDecimal
 import java.time.Instant
 import kotlin.test.*
@@ -22,6 +25,32 @@ class GuestQuotaWindowIntegrationTest {
 	private fun guest(uid: Long) = LLMPrincipal(uid, "guest", LLMSource.QQ, uid.toString(), hasAccount = false)
 	private fun cost(units: Int) = AiQuotaUsage(8, 4, 0, null, BigDecimal("0.005") * units.toBigDecimal(), units)
 	private suspend fun count(uid: Long): Int = db.one("SELECT COUNT(*) AS n FROM ai_guest_window_charge WHERE user_id=?", listOf(uid)) { (it.get("n") as Number).toInt() }!!
+
+	@Test fun `Spring enables the guest limit by default and accepts an explicit opt out`() {
+		val runner = ApplicationContextRunner()
+			.withConfiguration(AutoConfigurations.of(PropertyPlaceholderAutoConfiguration::class.java))
+			.withUserConfiguration(LLMDailyQuotaService::class.java)
+			.withBean(LLMQuotaStore::class.java, { SqlLLMQuotaStore(db) })
+			.withPropertyValues("qapi.llm.promotion.multiplier=1")
+		runner.run { context ->
+			val service = context.getBean(LLMDailyQuotaService::class.java)
+			runBlocking {
+				val visitor = guest(510005)
+				assertEquals(FiveHourQuota(26), service.snapshot(visitor.qqUid, false, t).view.fiveHour)
+				assertTrue(service.deductQuota(visitor.qqUid, 26, "img:default", false, t).success)
+				assertEquals(LLMQuotaStatus.FIVE_HOUR_EXCEEDED, service.reserve(visitor, "default-block", t).status)
+				assertNotNull(service.reserve(visitor.copy(hasAccount = true), "registered", t).reservation)
+			}
+		}
+		runner.withPropertyValues("qapi.llm.guest-five-hour.enabled=false").run { context ->
+			val service = context.getBean(LLMDailyQuotaService::class.java)
+			runBlocking {
+				val visitor = guest(510006)
+				assertNull(service.snapshot(visitor.qqUid, false, t).view.fiveHour)
+				assertTrue(service.deductQuota(visitor.qqUid, 27, "img:opt-out", false, t).success)
+			}
+		}
+	}
 
 	@Test fun `effective grants and eligibility come from user and not the payment pool or entry point`() = runBlocking {
 		val store = SqlLLMQuotaStore(db)
