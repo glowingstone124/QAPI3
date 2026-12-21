@@ -141,7 +141,7 @@ class GenerateImageTool @Autowired constructor(
 		val cost = config.creditsCost
 		val referenceId = "img:${context.groupId ?: "p"}:$qqUid:${UUID.randomUUID().toString().take(12)}"
 		val deduction: CreditDeductionResult? = if (quotaService != null && cost > 0) {
-			val hasAccount = runCatching { userORM.readAsync(qqUid) }.getOrNull() != null
+			val hasAccount = runCatching { userORM.readAsync(qqUid)?.isTaAccount() == false }.getOrDefault(false)
 			val res = quotaService.deductQuota(
 				qqUid = qqUid,
 				amount = cost,
@@ -151,7 +151,7 @@ class GenerateImageTool @Autowired constructor(
 			)
 			if (!res.success) {
 				return ToolSupport.errorResult(
-					"insufficient_credits",
+					res.errorCode ?: "insufficient_credits",
 					res.error ?: "账户剩余额度不足（本次生成图片需要：${cost} 点）。请充值点数或等待下周免费额度重置。"
 				)
 			}

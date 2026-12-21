@@ -125,6 +125,28 @@ class LLMDispatchTest {
 	}
 
 	@Test
+	fun `short window rejects guest web QQ and streamed chat before reaching any provider`() = runBlocking {
+		fixture().use { f ->
+			val guest = LLMPrincipal(42, "guest", LLMSource.WEB, "guest:42", hasAccount = false)
+			Mockito.`when`(f.service.authenticateWeb("token")).thenReturn(guest)
+			Mockito.`when`(f.service.qqPrincipal(42, "Alice")).thenReturn(guest.copy(source = LLMSource.QQ))
+			f.store.status = LLMQuotaStatus.FIVE_HOUR_EXCEEDED
+			for (entry in listOf(LLMSource.WEB, LLMSource.QQ)) {
+				val response = f.dispatch(entry, body)
+				assertEquals(429, response.status)
+				val error = JsonParser.parseString(response.body).asJsonObject.getAsJsonObject("error")
+				assertEquals(GUEST_WINDOW_CODE, error.get("code").asString)
+				assertTrue(error.get("message").asString.contains("https://qoriginal.vip/register"))
+			}
+			val stream = f.service.dispatchStreamChat(body, "token", "fast", "guest-stream")
+			assertEquals(429, stream.status)
+			assertTrue(stream.chunks.toList().single().contains(GUEST_WINDOW_CODE))
+			assertEquals(0, f.requests)
+			assertTrue(f.history().isEmpty())
+		}
+	}
+
+	@Test
 	fun `only the QQ entry point formats messages v1 and persists readable text`() = runBlocking {
 		val reply = "First\n${LLMBotReplyFormat.BREAK}\nSecond"
 		val formattedRequest = JsonParser.parseString(body).asJsonObject.apply {

@@ -34,6 +34,23 @@ class LLMControllerQuotaTest {
     private fun <T> eq(value: T): T = Mockito.eq(value) ?: value
 
     @Test
+    fun `five hour denial is JSON before SSE with short Retry-After and separate weekly headers`(): Unit = runBlocking {
+        val now = java.time.Instant.now().epochSecond
+        val quota = LLMQuotaView(128, 26, 102, now + 86400, fiveHour = FiveHourQuota(26, 26, now - FIVE_HOURS_SECONDS + 600))
+        val body = """{"error":{"code":"quota_5h_exceeded","message":"注册正式 QO 账号可解除 5 小时限额"}}"""
+        Mockito.`when`(llmServices.modelPresetFromRequest("fast")).thenReturn("fast")
+        Mockito.`when`(llmServices.streamChat(anyString(), eq("guest-token"), eq("fast"), Mockito.isNull(), Mockito.isNull()))
+            .thenReturn(LLMStreamResult(429, flowOf(body), quota))
+        webTestClient.post().uri("/qo/asking/v1/chat/completions?model=fast")
+            .header("Authorization", "Bearer guest-token").header("Origin", "http://localhost:8080")
+            .contentType(MediaType.APPLICATION_JSON).bodyValue("""{"stream":true,"messages":[]}""").exchange()
+            .expectStatus().isEqualTo(429).expectHeader().contentTypeCompatibleWith(MediaType.APPLICATION_JSON)
+            .expectHeader().valueEquals("X-RateLimit-Reset", (now + 86400).toString())
+            .expectHeader().value("Retry-After") { value -> kotlin.test.assertTrue(value.toLong() in 550..600) }
+            .expectBody().jsonPath("$.error.code").isEqualTo("quota_5h_exceeded")
+    }
+
+    @Test
     fun `stream quota rejection uses HTTP 429 before SSE starts`(): Unit = runBlocking {
         val quota = LLMQuotaView(50, 50, 0, 1_800_000_000L)
         Mockito.`when`(llmServices.modelPresetFromRequest("fast")).thenReturn("fast")

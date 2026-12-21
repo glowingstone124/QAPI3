@@ -4,6 +4,7 @@ import com.google.gson.JsonObject
 import org.qo.orm.UserORM
 import org.qo.services.llmServices.LLMDailyQuotaService
 import org.qo.services.llmServices.LLMQuotaStatus
+import org.qo.services.llmServices.toQuotaJson
 import org.qo.services.llmServices.LLMToolContext
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.stereotype.Component
@@ -38,7 +39,7 @@ class GetUserQuotaTool @Autowired constructor(
 
 		if (targetUid != currentUid) return ToolSupport.errorResult("forbidden", "只能查询自己的额度")
 		val user = runCatching { userORM.readAsync(targetUid) }.getOrNull()
-		val hasAccount = user != null
+		val hasAccount = user != null && !user.isTaAccount()
 		val decision = dailyQuotaService.snapshot(targetUid, hasAccount, groupId = context.groupId)
 		if (decision.status == LLMQuotaStatus.UNAVAILABLE) {
 			return ToolSupport.errorResult("quota_unavailable", "额度服务暂时不可用")
@@ -49,18 +50,10 @@ class GetUserQuotaTool @Autowired constructor(
 			addProperty("uid", targetUid)
 			addProperty("has_qo_account", hasAccount)
 			addProperty("account_type", if (hasAccount) "QO绑定用户" else "游客")
-			addProperty("limit", view.limit)
-			addProperty("used", view.used)
-			addProperty("remaining", view.remaining)
-			addProperty("reset_at", view.resetAtEpochSeconds)
-			addProperty("paid_credits", view.paidCredits)
-			addProperty("period", "weekly")
-			view.groupLimit?.let { addProperty("group_limit", it) }
-			view.groupUsed?.let { addProperty("group_used", it) }
-			view.groupRemaining?.let { addProperty("group_remaining", it) }
+			view.toQuotaJson().entrySet().forEach { (key, value) -> add(key, value) }
 			if (!hasAccount) {
 				val (guestLimit, accountLimit) = dailyQuotaService.weeklyLimits()
-				addProperty("tip", "QQ 身份每周 $guestLimit Units。注册 QO 账户后同一身份提升至每周 $accountLimit Units，已用额度保留。")
+				addProperty("tip", "QQ 身份每周 $guestLimit Units。注册 QO 账户后同一身份提升至每周 $accountLimit Units，已用额度保留，正式 QO 账号免 5 小时限额。")
 			}
 		}
 	}

@@ -150,7 +150,7 @@ class LLMServices(
 				displayName = account?.username ?: "QQ $qqUid",
 				source = LLMSource.WEB,
 				sourceIdentity = identity,
-				hasAccount = account != null,
+				hasAccount = account != null && !account.isTaAccount(),
 			)
 		}
 		val account = userORM.readAsync(identity) ?: return null
@@ -168,7 +168,7 @@ class LLMServices(
 		if (qqUid in blockedQqUids) return null
 		val user = userORM.readAsync(qqUid)
 		val username = qqName?.takeIf { it.isNotBlank() }?.let { decodeHeader(it) } ?: (user?.username ?: "qq:$qqUid")
-		return LLMPrincipal(qqUid, username, LLMSource.QQ, qqUid.toString(), hasAccount = user != null)
+		return LLMPrincipal(qqUid, username, LLMSource.QQ, qqUid.toString(), hasAccount = user != null && !user.isTaAccount())
 	}
 
 	suspend fun quotaStatus(token: String): LLMNonStreamResult {

@@ -334,7 +334,7 @@ IP 添加/删除常见返回码：`0` 成功，`1` 令牌无效，`2` 超出数�
 
 ### Weekly Limits 与 Paid Credits
 
-Web、QQ Bot 和 Minecraft 在认证后归一到同一个 QQ UID，共享 Weekly Units 与永久 Paid Credits。QQ 身份默认每周 160 Units、最多 5 个并发请求；QO 账户每周 240 Units、最多 10 个并发请求。注册提升同一身份的上限，保留本周已用额度。每周一北京时间 00:00 切换周账本，无定时扫描、不累积。
+Web、QQ Bot 和 Minecraft 在认证后归一到同一个 QQ UID，共享 Weekly Units 与永久 Paid Credits。按默认个人额度比例 80%，QQ 访客每周 128 Units、最多 5 个并发请求；正式 QO 账户每周 192 Units、最多 10 个并发请求。注册提升同一身份的上限，保留本周已用额度。每周一北京时间 00:00 切换周账本，无定时扫描、不累积。
 
 - 前端只选择 `fast / thinking`。请求 body 的 `model` 字段生效；兼容 query 参数。具体 provider、model 和计价由服务端配置。
 - 推理强度仅由网页入口调整。网页 Thinking 档可请求 low、medium 或 high（max 封顶为 high）；Fast、QQ/qbot、Minecraft 及没有可信网页身份的请求都由服务端强制设为 non-thinking。
@@ -342,11 +342,15 @@ Web、QQ Bot 和 Minecraft 在认证后归一到同一个 QQ UID，共享 Weekly
 - `X-Request-ID` 在同一 QQ 身份的所有入口之间防重复，即使跨周也不能重用。
 - 请求按照配置的人民币计价预留；获得所有工具轮次的真实 Usage 后，按 `max(1, ceil(actualCostCny / 0.005))` 结算。优先 Weekly，不足部分使用 Paid Credits，同一请求可跨池扣费。
 - 成功响应包含 `quota`，其中 `charged_units` 表示本次实际消耗。流式结算事件在 `[DONE]` 前发送。流式响应头是预留时的快照，最终余额以结算事件或额度查询为准。
-- HTTP 429 `weekly_quota_exceeded` 表示额度或免费补贴不足；`rate_limited` 表示并发限制。数据库不可用返回 503，阻止未记账的调用。
+- HTTP 429 `quota_5h_exceeded` 表示访客的 5 小时额度不足；可按 `Retry-After` 秒数等待，或用同一 QQ [注册正式 QO 账号](https://qoriginal.vip/register) 解除短窗限制。`weekly_quota_exceeded` 表示周额度及可用补充余额不足；`rate_limited` 表示并发限制。数据库不可用返回 503，阻止未记账的调用。
 - 请求失败、流提前结束、客户端取消会退款。成功后缺失真实 Usage 或结算失败，预留转为 `pending`，保留余额并等待对账。
 - `GET /qo/authorization/account/kotshi` 提供账户额度（每周免费余额与独立 `paid_credits`）、所有渠道的今日汇总和最近 20 条调用记录（不限今日）。记录返回 `source`、状态、token 用量和时间，不返回具体 `model` 或 `mode`；查询仅限当前登录用户。玩家资料的隐私开关与原接口保持兼容。
 
-配置项为 `qapi.llm.weekly-limit`（240）、`qapi.llm.guest-weekly-limit`（160），周界限使用北京时间。临时活动由 `qapi.llm.promotion.multiplier` 和带偏移的 `qapi.llm.promotion.ends-at` 控制；当前默认至 2026-11-01 23:59:59 UTC+8，注册用户每周 480 Units、访客每周 320 Units，截止后自动恢复基础额度。活动只提高免费周额度，不改变 Paid Credits 或实际用量扣费。数据库表自动按需创建，旧 Redis 每日计数不迁移为 Paid Credits。模型缺失计价返回 503 `pricing_unavailable`，数据库扣额失败返回 503 `quota_unavailable`。
+个人周额度按 `qapi.llm.personal-weekly-percent`（默认 80）乘以配置的基数：正式账号 `qapi.llm.weekly-limit`（240）、访客 `qapi.llm.guest-weekly-limit`（160）。期间活动倍率也参与有效周额度的计算。开启 `qapi.llm.guest-five-hour.enabled` 后，用同一 QQ 首次成功扣额时开始一个连续五小时的固定窗口，下一次成功扣额在过期后开启新窗口。访客上限取本人有效周额度的 20%，四舍五入到整 Units（默认 26）。额度查询、账户设置和结算结果的原有周字段保持原义，并在 quota 对象内返回：
+- 访客：`"quota_5h":{"exempt":false,"limit":26,"used":0,"remaining":26,"reset_at":null}`；开始后 `reset_at` 为 Unix 秒。
+- 正式 QO：`"quota_5h":{"exempt":true}`。开关关闭时省略该对象。
+
+计量适用于本人的对话和生图，包括由群共享池或 Paid Credits 支付的部分。已受理对话按真实用量完成结算；超出本窗口后暂停新请求。周额度的响应头仍为周值；429 的 `Retry-After` 对应实际拒绝原因。部署与回滚顺序见 [AI 配额配置](AI_BILLING.md)。
 
 爱发电：
 

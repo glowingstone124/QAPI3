@@ -38,6 +38,22 @@ class AccountSettingsBotResetTest {
             .exchange()
 
     @Test
+    fun `guest settings preserve the explicit null before first short window admission`(): Unit = runBlocking {
+        val guest = qq.copy(source = LLMSource.WEB)
+        Mockito.`when`(llmServices.authenticateWeb("guest")).thenReturn(guest)
+        val quota = LLMQuotaView(128, 0, 128, 2_000_000_000L, fiveHour = FiveHourQuota(26))
+        Mockito.`when`(settings.settings(guest)).thenReturn(AccountSettings(guest.qqUid, "Guest", false,
+            quota, 0, 0L, UsageTotals(0L, 0L, 0L, 0L), emptyList(), false))
+        val bytes = webTestClient.get().uri("/qo/asking/v1/settings").header("Authorization", "Bearer guest")
+            .exchange().expectStatus().isOk.expectBody().returnResult().responseBody!!
+        val short = com.google.gson.JsonParser.parseString(bytes.toString(Charsets.UTF_8)).asJsonObject
+            .getAsJsonObject("quota").getAsJsonObject("quota_5h")
+        kotlin.test.assertFalse(short.get("exempt").asBoolean)
+        kotlin.test.assertTrue(short.get("reset_at").isJsonNull)
+        kotlin.test.assertEquals(26, short.get("remaining").asInt)
+    }
+
+    @Test
     fun `bot redemption consumes one card for the QQ identity`(): Unit = runBlocking {
         Mockito.`when`(llmServices.authenticateServerToken("bot-token")).thenReturn(true)
         Mockito.`when`(llmServices.qqPrincipal(123456L, null)).thenReturn(qq)

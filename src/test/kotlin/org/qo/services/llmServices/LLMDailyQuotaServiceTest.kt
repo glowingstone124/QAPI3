@@ -11,22 +11,22 @@ import kotlin.test.assertTrue
 
 class LLMDailyQuotaServiceTest {
     @Test
-    fun `QQ default is one hundred sixty units and QO upgrade retains usage within two hundred forty units`(): Unit = runBlocking {
-        val service = LLMDailyQuotaService(InMemoryQuotaStore(),240,160,"Asia/Shanghai",configuredPromotionMultiplier=1)
+    fun `QQ and QO default weekly grants are reduced while an upgrade retains past use`(): Unit = runBlocking {
+        val service = LLMDailyQuotaService(InMemoryQuotaStore(),240,160,"Asia/Shanghai",guestWindowEnabled = false, configuredPromotionMultiplier = 1)
         val now = Instant.parse("2026-09-13T04:00:00Z")
         val guest = principal(LLMSource.QQ).copy(hasAccount=false)
         repeat(40) { service.reserve(guest,"guest-$it",now) }
-        assertEquals(160,service.snapshot(guest.qqUid,false,now).view.limit)
-        assertEquals(120,service.snapshot(guest.qqUid,false,now).view.remaining)
+        assertEquals(128,service.snapshot(guest.qqUid,false,now).view.limit)
+        assertEquals(88,service.snapshot(guest.qqUid,false,now).view.remaining)
         val registered = service.snapshot(guest.qqUid,true,now).view
-        assertEquals(240,registered.limit)
+        assertEquals(192,registered.limit)
         assertEquals(40,registered.used)
-        assertEquals(200,registered.remaining)
+        assertEquals(152,registered.remaining)
     }
 
     @Test
     fun `web qq and minecraft share one qq uid quota`() = runBlocking {
-        val service = LLMDailyQuotaService(InMemoryQuotaStore(), 50, 80, "Asia/Shanghai", configuredPromotionMultiplier = 1)
+        val service = LLMDailyQuotaService(InMemoryQuotaStore(), 50, 80, "Asia/Shanghai", personalWeeklyPercent = 100, guestWindowEnabled = false, configuredPromotionMultiplier = 1)
         val now = Instant.parse("2026-08-31T08:00:00Z")
 
         val decisions = listOf(
@@ -42,7 +42,7 @@ class LLMDailyQuotaServiceTest {
 
     @Test
     fun `the fifty first request is rejected atomically`() = runBlocking {
-        val service = LLMDailyQuotaService(InMemoryQuotaStore(), 50, 80, "Asia/Shanghai", configuredPromotionMultiplier = 1)
+        val service = LLMDailyQuotaService(InMemoryQuotaStore(), 50, 80, "Asia/Shanghai", personalWeeklyPercent = 100, guestWindowEnabled = false, configuredPromotionMultiplier = 1)
         val now = Instant.parse("2026-08-31T08:00:00Z")
 
         val pool = Executors.newFixedThreadPool(12)
@@ -63,7 +63,7 @@ class LLMDailyQuotaServiceTest {
 
     @Test
     fun `same request id is idempotent within one source`() = runBlocking {
-        val service = LLMDailyQuotaService(InMemoryQuotaStore(), 50, 80, "Asia/Shanghai", configuredPromotionMultiplier = 1)
+        val service = LLMDailyQuotaService(InMemoryQuotaStore(), 50, 80, "Asia/Shanghai", personalWeeklyPercent = 100, guestWindowEnabled = false, configuredPromotionMultiplier = 1)
         val now = Instant.parse("2026-08-31T08:00:00Z")
 
         val first = service.reserve(principal(LLMSource.QQ), "same-request", now)
@@ -76,7 +76,7 @@ class LLMDailyQuotaServiceTest {
 
     @Test
     fun `quota resets at Shanghai Monday midnight`() = runBlocking {
-        val service = LLMDailyQuotaService(InMemoryQuotaStore(), 50, 80, "Asia/Shanghai", configuredPromotionMultiplier = 1)
+        val service = LLMDailyQuotaService(InMemoryQuotaStore(), 50, 80, "Asia/Shanghai", personalWeeklyPercent = 100, guestWindowEnabled = false, configuredPromotionMultiplier = 1)
         val beforeMidnight = Instant.parse("2026-09-06T15:59:59Z")
         val afterMidnight = Instant.parse("2026-09-06T16:00:00Z")
 
@@ -91,7 +91,7 @@ class LLMDailyQuotaServiceTest {
 
     @Test
     fun `failed upstream reservation can only be refunded once`() = runBlocking {
-        val service = LLMDailyQuotaService(InMemoryQuotaStore(), 50, 80, "Asia/Shanghai", configuredPromotionMultiplier = 1)
+        val service = LLMDailyQuotaService(InMemoryQuotaStore(), 50, 80, "Asia/Shanghai", personalWeeklyPercent = 100, guestWindowEnabled = false, configuredPromotionMultiplier = 1)
         val now = Instant.parse("2026-08-31T08:00:00Z")
         val accepted = service.reserve(principal(LLMSource.MINECRAFT), "refund", now)
         val reservation = assertNotNull(accepted.reservation)
@@ -104,7 +104,7 @@ class LLMDailyQuotaServiceTest {
     @Test
     fun `quota fails closed when the store is unavailable`() = runBlocking {
         val store = InMemoryQuotaStore().apply { available = false }
-        val service = LLMDailyQuotaService(store, 50, 80, "Asia/Shanghai", configuredPromotionMultiplier = 1)
+        val service = LLMDailyQuotaService(store, 50, 80, "Asia/Shanghai", personalWeeklyPercent = 100, guestWindowEnabled = false, configuredPromotionMultiplier = 1)
 
         val decision = service.reserve(
             principal(LLMSource.WEB),
@@ -117,7 +117,7 @@ class LLMDailyQuotaServiceTest {
 
     @Test
     fun `guest users have 20 rounds limit while registered users have 50 rounds limit`() = runBlocking {
-        val service = LLMDailyQuotaService(InMemoryQuotaStore(), 50, 20, "Asia/Shanghai", configuredPromotionMultiplier = 1)
+        val service = LLMDailyQuotaService(InMemoryQuotaStore(), 50, 20, "Asia/Shanghai", personalWeeklyPercent = 100, guestWindowEnabled = false, configuredPromotionMultiplier = 1)
         val now = Instant.parse("2026-08-31T08:00:00Z")
         val guestPrincipal = LLMPrincipal(999999L, "guest", LLMSource.QQ, "guest", hasAccount = false)
 
@@ -150,7 +150,7 @@ class LLMDailyQuotaServiceTest {
     fun `promotion expiry restores base limits without resetting existing usage`(): Unit = runBlocking {
         val service = LLMDailyQuotaService(
             InMemoryQuotaStore(), 120, 80, "Asia/Shanghai",
-            configuredPromotionMultiplier = 4,
+            personalWeeklyPercent = 100, guestWindowEnabled = false, configuredPromotionMultiplier = 4,
             configuredPromotionEndsAt = "2026-10-01T23:59:59+08:00",
         )
         val before = Instant.parse("2026-10-01T15:59:59Z")
@@ -174,7 +174,7 @@ class LLMDailyQuotaServiceTest {
         }
         val service = LLMDailyQuotaService(
             store, 50, 20, "Asia/Shanghai",
-            configuredPromotionMultiplier = 1,
+            personalWeeklyPercent = 100, guestWindowEnabled = false, configuredPromotionMultiplier = 1,
             configuredGroupWeeklyLimit = 500,
             configuredPilotQuotaGroups = "*",
         )
@@ -216,14 +216,14 @@ class LLMDailyQuotaServiceTest {
         val store = InMemoryQuotaStore()
         val service = LLMDailyQuotaService(
             store, 50, 20, "Asia/Shanghai",
-            configuredPromotionMultiplier = 1,
+            personalWeeklyPercent = 100, guestWindowEnabled = false, configuredPromotionMultiplier = 1,
             configuredGroupWeeklyLimit = 500,
             configuredPilotQuotaGroups = "11111, 22222",
         )
         val now = Instant.parse("2026-08-31T08:00:00Z")
         val p = principal(LLMSource.QQ)
 
-        val defaultService = LLMDailyQuotaService(store, 50, 20, "Asia/Shanghai", configuredPromotionMultiplier = 1)
+        val defaultService = LLMDailyQuotaService(store, 50, 20, "Asia/Shanghai", personalWeeklyPercent = 100, guestWindowEnabled = false, configuredPromotionMultiplier = 1)
         kotlin.test.assertFalse(defaultService.isGroupQuotaEnabled(11111L))
 
         assertTrue(service.isGroupQuotaEnabled(11111L))
@@ -248,7 +248,7 @@ class LLMDailyQuotaServiceTest {
         val store = InMemoryQuotaStore()
         val service = LLMDailyQuotaService(
             store, 50, 20, "Asia/Shanghai",
-            configuredPromotionMultiplier = 1,
+            personalWeeklyPercent = 100, guestWindowEnabled = false, configuredPromotionMultiplier = 1,
             configuredGroupWeeklyLimit = 500,
             configuredPilotQuotaGroups = "*",
         )
@@ -320,6 +320,7 @@ class LLMDailyQuotaServiceTest {
             estimatedCost: java.math.BigDecimal,
             groupId: Long?,
             groupLimit: Int,
+            window: GuestWindowPolicy?,
         ): LLMQuotaStoreDecision? = synchronized(this) {
             if (!available) return null
             val current = counts[quotaKey] ?: 0

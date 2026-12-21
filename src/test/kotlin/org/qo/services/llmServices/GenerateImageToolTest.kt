@@ -591,7 +591,7 @@ class GenerateImageToolTest {
 			amount: Int,
 			referenceId: String,
 			hasAccount: Boolean,
-			now: java.time.Instant,
+			now: java.time.Instant?,
 			groupId: Long?,
 		): CreditDeductionResult {
 			val groupDeduct = if (groupId != null) minOf(amount, availableGroupUnits) else 0

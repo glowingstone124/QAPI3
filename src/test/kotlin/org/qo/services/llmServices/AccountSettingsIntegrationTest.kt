@@ -29,7 +29,7 @@ class AccountSettingsIntegrationTest {
     @BeforeEach fun setup() { runBlocking {
         store=SqlLLMQuotaStore(db)
         repository=SqlAccountSettingsRepository(db)
-        quota=LLMDailyQuotaService(store,90,30,"Asia/Shanghai",configuredPromotionMultiplier=1)
+        quota=LLMDailyQuotaService(store,90,30,"Asia/Shanghai",personalWeeklyPercent = 100, guestWindowEnabled = false, configuredPromotionMultiplier = 1)
         val providersFile=tempDir.resolve("providers.json")
         Files.writeString(providersFile,"""
             {

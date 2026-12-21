@@ -1,5 +1,6 @@
 package org.qo.services.llmServices
 
+import com.google.gson.JsonElement
 import com.google.gson.FieldNamingPolicy
 import com.google.gson.GsonBuilder
 import com.google.gson.JsonParser
@@ -13,7 +14,7 @@ import org.springframework.web.bind.annotation.*
 @RequestMapping("/qo/asking/v1", produces=["application/json"])
 class AccountSettingsController(private val llm: LLMServices, private val settings: AccountSettingsService) {
     private val gson = GsonBuilder().setFieldNamingPolicy(FieldNamingPolicy.LOWER_CASE_WITH_UNDERSCORES).create()
-    private fun response(status: Int, value: Any) = ResponseEntity.status(status).header("Cache-Control","no-store").body(gson.toJson(value))
+    private fun response(status: Int, value: Any) = ResponseEntity.status(status).header("Cache-Control","no-store").body(if (value is JsonElement) value.toString() else gson.toJson(value))
     private suspend fun authenticated(auth: String?, block: suspend (LLMPrincipal) -> Any): ResponseEntity<String> {
         val token = AuthTokens.resolve(null,auth) ?: return response(401,mapOf("error" to mapOf("message" to "请先登录")))
         if (llm.isTaToken(token) == true) return response(403, mapOf("error" to mapOf("message" to "Kotshi AI 面向 QO 本体正式成员开放，在 Thulium 游玩满 3 小时并绑定 QQ 加入 QO 官方群后即可使用", "code" to "ta_restricted")))
@@ -27,8 +28,7 @@ class AccountSettingsController(private val llm: LLMServices, private val settin
     suspend fun read(@RequestHeader("Authorization",required=false) auth: String?) = authenticated(auth) { principal ->
         val state = settings.settings(principal)
         gson.toJsonTree(state).asJsonObject.apply {
-            add("quota",gson.toJsonTree(mapOf("limit" to state.quota.limit,"used" to state.quota.used,
-                "remaining" to state.quota.remaining,"reset_at" to state.quota.resetAtEpochSeconds,"paid_credits" to state.quota.paidCredits)))
+            add("quota", state.quota.toQuotaJson())
         }
     }
     @GetMapping("/usage/history")

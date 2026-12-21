@@ -33,7 +33,7 @@ class LLMGroupQuotaIntegrationTest {
             configuredDailyLimit = 90,
             configuredGuestDailyLimit = 30,
             quotaZoneName = "Asia/Shanghai",
-            configuredPromotionMultiplier = 1,
+            personalWeeklyPercent = 100, guestWindowEnabled = false, configuredPromotionMultiplier = 1,
             configuredGroupWeeklyLimit = 500,
             configuredPilotQuotaGroups = "*",
         )

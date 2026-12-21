@@ -28,6 +28,7 @@ data class LLMPrincipal(
 enum class LLMQuotaStatus {
 	ACCEPTED,
 	EXCEEDED,
+	FIVE_HOUR_EXCEEDED,
 	DUPLICATE,
 	UNAVAILABLE,
 	PRICING_UNAVAILABLE,
@@ -45,6 +46,7 @@ data class LLMQuotaView(
 	val groupUsed: Int? = null,
 	val groupRemaining: Int? = null,
 	val groupChargedUnits: Int? = null,
+	val fiveHour: FiveHourQuota? = null,
 )
 
 data class LLMQuotaReservation(
@@ -69,6 +71,7 @@ data class LLMQuotaStoreDecision(
 	val paidCredits: Int = 0,
 	val groupUsed: Int? = null,
 	val groupLimit: Int? = null,
+	val fiveHour: FiveHourQuota? = null,
 )
 
 data class CreditDeductionResult(
@@ -78,6 +81,7 @@ data class CreditDeductionResult(
 	val paidDeducted: Int = 0,
 	val groupDeducted: Int = 0,
 	val error: String? = null,
+	val errorCode: String? = null,
 )
 
 interface LLMQuotaStore {
@@ -92,6 +96,7 @@ interface LLMQuotaStore {
 	suspend fun refundUsage(reservation: LLMQuotaReservation, usage: AiQuotaUsage?): Int? = refund(reservation)
 	suspend fun used(quotaKey: String): Int?
 	suspend fun groupUsed(groupId: Long, period: String): Int? = 0
+	suspend fun windowSnapshot(uid: Long, policy: GuestWindowPolicy): FiveHourQuota = error("Guest window ledger unavailable")
 	suspend fun reserveSubsidy(source: String, summary: LLMSummaryConfig, estimate: java.math.BigDecimal): String? =
 		null
 
@@ -111,7 +116,9 @@ interface LLMQuotaStore {
 		kind: String = "image",
 		groupId: Long? = null,
 		groupLimit: Int = 0,
-	): CreditDeductionResult = CreditDeductionResult(true, 0, 0, 0)
+		window: GuestWindowPolicy? = null,
+	): CreditDeductionResult = if (window == null) CreditDeductionResult(true, 0, 0, 0)
+		else CreditDeductionResult(false, 0, error = "额度服务暂时不可用", errorCode = "quota_unavailable")
 	suspend fun refundQuota(
 		qqUid: Long,
 		period: String,
@@ -125,16 +132,16 @@ interface LLMQuotaStore {
 	suspend fun reserveUnits(
 		principal: LLMPrincipal, quotaKey: String, requestKey: String, limit: Int,
 		expiresAt: Long, units: Int, mode: String, provider: String, model: String, estimatedCost: java.math.BigDecimal,
-		groupId: Long? = null, groupLimit: Int = 0,
+		groupId: Long? = null, groupLimit: Int = 0, window: GuestWindowPolicy? = null,
 	): LLMQuotaStoreDecision? =
-		reserve(quotaKey, requestKey, limit, expiresAt)
+		if (window == null) reserve(quotaKey, requestKey, limit, expiresAt) else null
 
 	suspend fun settle(reservation: LLMQuotaReservation, usage: AiQuotaUsage): LLMQuotaView? = null
 	suspend fun settle(reservation: LLMQuotaReservation, usage: AiQuotaUsage, groupLimit: Int): LLMQuotaView? =
 		settle(reservation, usage)
 }
 
-/** The historical class name is retained for injection compatibility; all windows are weekly. */
+/** Weekly funding shared across entry points, plus an independent five-hour admission window for guests. */
 @Service
 open class LLMDailyQuotaService @Autowired constructor(
 	private val store: LLMQuotaStore,
@@ -145,9 +152,13 @@ open class LLMDailyQuotaService @Autowired constructor(
 	@Value("\${qapi.llm.promotion.ends-at:2026-11-01T23:59:59+08:00}") configuredPromotionEndsAt: String = "2026-11-01T23:59:59+08:00",
 	@Value("\${qapi.llm.group-weekly-limit:500}") configuredGroupWeeklyLimit: Int = 500,
 	@Value("\${qapi.llm.pilot-quota-groups:none}") configuredPilotQuotaGroups: String = System.getenv("LLM_PILOT_QUOTA_GROUP_IDS") ?: "none",
+	@param:Value("\${qapi.llm.personal-weekly-percent:80}") private val personalWeeklyPercent: Int = 80,
+	@param:Value("\${qapi.llm.guest-five-hour.enabled:false}") private val guestWindowEnabled: Boolean = false,
 ) {
-	val weeklyLimit = configuredDailyLimit.coerceAtLeast(1)
-	val guestWeeklyLimit = configuredGuestDailyLimit.coerceAtLeast(1)
+	init { require(personalWeeklyPercent in 1..100) }
+
+	val weeklyLimit = configuredDailyLimit.coerceAtLeast(0)
+	val guestWeeklyLimit = configuredGuestDailyLimit.coerceAtLeast(0)
 	val groupWeeklyLimit = configuredGroupWeeklyLimit.coerceAtLeast(0)
 	private val pilotGroupsAcceptAll = configuredPilotQuotaGroups.trim() == "*"
 	private val pilotGroupIds: Set<Long> = if (pilotGroupsAcceptAll) emptySet() else {
@@ -174,28 +185,35 @@ open class LLMDailyQuotaService @Autowired constructor(
 	fun effectiveLimit(hasAccount: Boolean, now: Instant = Instant.now()): Int {
 		val baseLimit = if (hasAccount) weeklyLimit else guestWeeklyLimit
 		val multiplier = if (promotionMultiplier > 1 && now.isBefore(promotionEndsAtExclusive)) promotionMultiplier else 1
-		return (baseLimit.toLong() * multiplier).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+		return percentageUnits((baseLimit.toLong() * multiplier).coerceAtMost(Int.MAX_VALUE.toLong()), personalWeeklyPercent)
 	}
+
+	private fun guestPolicy(hasAccount: Boolean, limit: Int, now: Instant?): GuestWindowPolicy? =
+		if (guestWindowEnabled && !hasAccount) GuestWindowPolicy(percentageUnits(limit.toLong(), 20, roundToNearest = true), now?.epochSecond) else null
+
+	private fun exemptView(hasAccount: Boolean): FiveHourQuota? =
+		if (guestWindowEnabled && hasAccount) FiveHourQuota() else null
 
 	fun weeklyLimits(now: Instant = Instant.now()): Pair<Int, Int> =
 		effectiveLimit(false, now) to effectiveLimit(true, now)
 
 	suspend fun reserve(
 		principal: LLMPrincipal, requestId: String = UUID.randomUUID().toString(),
-		now: Instant = Instant.now(), estimatedUnits: Int = 1, mode: String = "fast",
+		now: Instant? = null, estimatedUnits: Int = 1, mode: String = "fast",
 		provider: String = "", model: String = "", estimatedCost: java.math.BigDecimal = COST_PER_UNIT,
 		groupId: Long? = null,
 	): LLMQuotaDecision {
 		require(principal.qqUid > 0 && estimatedUnits > 0)
-		val limit = effectiveLimit(principal.hasAccount, now)
-		val period = period(now)
+		val at = now ?: Instant.now()
+		val limit = effectiveLimit(principal.hasAccount, at)
+		val period = period(at)
 		val reset = period.plusWeeks(1).atStartOfDay(quotaZone).toEpochSecond()
 		val key = quotaKey(principal.qqUid, period)
 		val digest = MessageDigest.getInstance("SHA-256").digest(requestId.toByteArray(StandardCharsets.UTF_8))
 			.joinToString("") { "%02x".format(it) }
 		// A QQ identity and request ID are shared across every entry point.
 		val requestKey = "llm:weekly-request:${principal.qqUid}:$digest"
-		val groupLimit = effectiveGroupLimit(groupId, now)
+		val groupLimit = effectiveGroupLimit(groupId, at)
 		val enabledGroupId = if (isGroupQuotaEnabled(groupId)) groupId else null
 
 		val result = store.reserveUnits(
@@ -211,6 +229,7 @@ open class LLMDailyQuotaService @Autowired constructor(
 			estimatedCost,
 			enabledGroupId,
 			groupLimit,
+			guestPolicy(principal.hasAccount, limit, now),
 		)
 			?: return LLMQuotaDecision(LLMQuotaStatus.UNAVAILABLE, view(0, limit, reset, 0))
 		val groupRemaining = if (result.groupLimit != null && result.groupUsed != null) {
@@ -224,6 +243,7 @@ open class LLMDailyQuotaService @Autowired constructor(
 			groupLimit = result.groupLimit,
 			groupUsed = result.groupUsed,
 			groupRemaining = groupRemaining,
+			fiveHour = result.fiveHour ?: exemptView(principal.hasAccount),
 		)
 		return LLMQuotaDecision(
 			result.status, view, if (result.status == LLMQuotaStatus.ACCEPTED)
@@ -245,12 +265,13 @@ open class LLMDailyQuotaService @Autowired constructor(
 	suspend fun snapshot(
 		qqUid: Long,
 		hasAccount: Boolean,
-		now: Instant = Instant.now(),
+		now: Instant? = null,
 		groupId: Long? = null,
 	): LLMQuotaDecision {
 		require(qqUid > 0)
-		val limit = effectiveLimit(hasAccount, now)
-		val period = period(now)
+		val at = now ?: Instant.now()
+		val limit = effectiveLimit(hasAccount, at)
+		val period = period(at)
 		val reset = period.plusWeeks(1).atStartOfDay(quotaZone).toEpochSecond()
 		return try {
 			val used = store.used(quotaKey(qqUid, period)) ?: return LLMQuotaDecision(
@@ -259,7 +280,7 @@ open class LLMDailyQuotaService @Autowired constructor(
 			)
 			val paid = store.balance(qqUid)
 			val groupEnabled = isGroupQuotaEnabled(groupId)
-			val groupLimit = if (groupEnabled) effectiveGroupLimit(groupId, now) else null
+			val groupLimit = if (groupEnabled) effectiveGroupLimit(groupId, at) else null
 			val groupUsed = if (groupEnabled && groupId != null) {
 				store.groupUsed(groupId, period.toString()) ?: 0
 			} else null
@@ -273,7 +294,12 @@ open class LLMDailyQuotaService @Autowired constructor(
 				used < limit || paid > 0
 			}
 
-			val status = if (isAccepted) LLMQuotaStatus.ACCEPTED else LLMQuotaStatus.EXCEEDED
+			val fiveHour = guestPolicy(hasAccount, limit, now)?.let { store.windowSnapshot(qqUid, it) } ?: exemptView(hasAccount)
+			val status = when {
+				!isAccepted -> LLMQuotaStatus.EXCEEDED
+				fiveHour?.remaining == 0L -> LLMQuotaStatus.FIVE_HOUR_EXCEEDED
+				else -> LLMQuotaStatus.ACCEPTED
+			}
 			val view = view(
 				used = used,
 				limit = limit,
@@ -282,8 +308,11 @@ open class LLMDailyQuotaService @Autowired constructor(
 				groupLimit = groupLimit,
 				groupUsed = groupUsed,
 				groupRemaining = groupRemaining,
+				fiveHour = fiveHour,
 			)
 			LLMQuotaDecision(status, view)
+		} catch (cancelled: kotlinx.coroutines.CancellationException) {
+			throw cancelled
 		} catch (_: Exception) {
 			LLMQuotaDecision(LLMQuotaStatus.UNAVAILABLE, view(0, limit, reset, 0))
 		}
@@ -305,12 +334,13 @@ open class LLMDailyQuotaService @Autowired constructor(
 		amount: Int,
 		referenceId: String,
 		hasAccount: Boolean = true,
-		now: Instant = Instant.now(),
+		now: Instant? = null,
 		groupId: Long? = null,
 	): CreditDeductionResult {
-		val limit = effectiveLimit(hasAccount, now)
-		val p = period(now).toString()
-		val groupLimit = effectiveGroupLimit(groupId, now)
+		val at = now ?: Instant.now()
+		val limit = effectiveLimit(hasAccount, at)
+		val p = period(at).toString()
+		val groupLimit = effectiveGroupLimit(groupId, at)
 		val enabledGroupId = if (isGroupQuotaEnabled(groupId)) groupId else null
 		return store.deductQuota(
 			qqUid = qqUid,
@@ -319,6 +349,7 @@ open class LLMDailyQuotaService @Autowired constructor(
 			amount = amount,
 			referenceId = referenceId,
 			kind = "image",
+			window = guestPolicy(hasAccount, limit, now),
 			groupId = enabledGroupId,
 			groupLimit = groupLimit,
 		)
@@ -374,6 +405,7 @@ open class LLMDailyQuotaService @Autowired constructor(
 		groupUsed: Int? = null,
 		groupRemaining: Int? = null,
 		groupChargedUnits: Int? = null,
+		fiveHour: FiveHourQuota? = null,
 	) = LLMQuotaView(
 		limit = limit,
 		used = used.coerceAtLeast(0),
@@ -385,6 +417,7 @@ open class LLMDailyQuotaService @Autowired constructor(
 		groupUsed = groupUsed?.coerceAtLeast(0),
 		groupRemaining = groupRemaining,
 		groupChargedUnits = groupChargedUnits,
+		fiveHour = fiveHour,
 	)
 
 	companion object {

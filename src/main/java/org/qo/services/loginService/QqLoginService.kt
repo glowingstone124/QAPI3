@@ -180,7 +180,7 @@ class QqLoginService(
 
 		val account = userORM.readAsync(qq)
 		if (account?.frozen == true) return QqLoginConfirmation.AccountFrozen
-		val hasAccount = account != null
+		val hasAccount = account != null && !account.isTaAccount()
 		val token = login.generateToken(32)
 		login.insertIntoAsync(token, account?.username ?: "$GUEST_PREFIX$qq")
 		val accountType = if (hasAccount) "qo" else "guest"

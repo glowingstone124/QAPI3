@@ -101,6 +101,7 @@ internal suspend fun LLMServices.dispatchCompleteMinecraftChat(
 	}
 	val user = userORM.readAsync(playerName)
 		?: return LLMNonStreamResult(404, errorJson("user_not_found", "玩家未绑定 QO/QQ 账号"))
+	if (user.isTaAccount()) return LLMNonStreamResult(403, errorJson("ta_restricted", "Kotshi AI 面向 QO 本体正式成员开放"))
 	if (user.frozen == true) {
 		return LLMNonStreamResult(403, errorJson("account_frozen", "账号已被冻结"))
 	}

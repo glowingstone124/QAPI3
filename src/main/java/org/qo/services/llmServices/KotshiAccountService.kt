@@ -63,14 +63,7 @@ data class KotshiAccountSnapshot(
 		addProperty("kotshi_query_enabled", queryEnabled)
 		addProperty("active_response_enabled", activeResponseEnabled)
 		addProperty("qbot_active_response_enabled", activeResponseEnabled)
-		add("quota", JsonObject().apply {
-			addProperty("limit", quota.limit)
-			addProperty("used", quota.used)
-			addProperty("remaining", quota.remaining)
-			addProperty("reset_at", quota.resetAtEpochSeconds)
-			addProperty("paid_credits", quota.paidCredits)
-			addProperty("period", "weekly")
-		})
+		add("quota", quota.toQuotaJson())
 		add("usage", JsonObject().apply {
 			addProperty("requests", usage.requests)
 			addProperty("completed", usage.completed)
@@ -163,7 +156,7 @@ class KotshiAccountService @Autowired constructor(
 		} else {
 			userORM.readAsync(identity)
 		}
-		return user?.takeIf { it.frozen != true }
+		return user?.takeIf { it.frozen != true && !it.isTaAccount() }
 	}
 
 	internal suspend fun loadUsage(uid: Long, now: Instant = Instant.now()): Pair<KotshiUsageSummary, List<KotshiUsageRecord>> {

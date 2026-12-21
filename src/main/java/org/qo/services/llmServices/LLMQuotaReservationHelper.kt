@@ -45,6 +45,7 @@ internal fun LLMServices.quotaFailure(decision: LLMQuotaDecision, principal: LLM
 	val (status, code) = when (decision.status) {
 		LLMQuotaStatus.ACCEPTED -> return null
 		LLMQuotaStatus.EXCEEDED -> 429 to "weekly_quota_exceeded"
+		LLMQuotaStatus.FIVE_HOUR_EXCEEDED -> 429 to GUEST_WINDOW_CODE
 		LLMQuotaStatus.RATE_LIMITED -> 429 to "rate_limited"
 		LLMQuotaStatus.DUPLICATE -> 409 to "duplicate_request"
 		LLMQuotaStatus.UNAVAILABLE -> 503 to "quota_unavailable"
@@ -65,6 +66,7 @@ internal fun LLMServices.quotaErrorMessage(
 	hasGroupQuota: Boolean = false,
 ): String = when (status) {
 	LLMQuotaStatus.ACCEPTED -> ""
+	LLMQuotaStatus.FIVE_HOUR_EXCEEDED -> GUEST_WINDOW_MESSAGE
 	LLMQuotaStatus.EXCEEDED -> if (hasGroupQuota) {
 		"本群共享额度与个人周额度、Paid Credits 均已用尽，可购买 Credits 继续使用"
 	} else if (principal.hasAccount) {
@@ -79,16 +81,22 @@ internal fun LLMServices.quotaErrorMessage(
 	LLMQuotaStatus.PRICING_UNAVAILABLE -> "模型计价未配置，请联系管理员"
 }
 
-internal fun LLMServices.quotaJson(view: LLMQuotaView): String = JsonObject().apply {
-	addProperty("limit", view.limit)
-	addProperty("used", view.used)
-	addProperty("remaining", view.remaining)
-	addProperty("reset_at", view.resetAtEpochSeconds)
-	addProperty("paid_credits", view.paidCredits)
-	addProperty("period", "weekly")
-	view.chargedUnits?.let { addProperty("charged_units", it) }
-	view.groupLimit?.let { addProperty("group_limit", it) }
-	view.groupUsed?.let { addProperty("group_used", it) }
-	view.groupRemaining?.let { addProperty("group_remaining", it) }
-	view.groupChargedUnits?.let { addProperty("group_charged_units", it) }
-}.toString()
+internal fun LLMServices.quotaJson(view: LLMQuotaView): String = view.toQuotaJson().toString()
+
+internal fun LLMQuotaView.toQuotaJson(): JsonObject {
+	val view = this
+	return JsonObject().apply {
+		addProperty("limit", view.limit)
+		addProperty("used", view.used)
+		addProperty("remaining", view.remaining)
+		addProperty("reset_at", view.resetAtEpochSeconds)
+		addProperty("paid_credits", view.paidCredits)
+		addProperty("period", "weekly")
+		view.chargedUnits?.let { addProperty("charged_units", it) }
+		view.groupLimit?.let { addProperty("group_limit", it) }
+		view.groupUsed?.let { addProperty("group_used", it) }
+		view.groupRemaining?.let { addProperty("group_remaining", it) }
+		view.groupChargedUnits?.let { addProperty("group_charged_units", it) }
+		view.fiveHour?.let { add("quota_5h", it.toJson()) }
+	}
+}
