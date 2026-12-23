@@ -336,8 +336,8 @@ IP 添加/删除常见返回码：`0` 成功，`1` 令牌无效，`2` 超出数�
 
 Web、QQ Bot 和 Minecraft 在认证后归一到同一个 QQ UID，共享 Weekly Units 与永久 Paid Credits。按默认个人额度比例 80%，QQ 访客每周 128 Units、最多 5 个并发请求；正式 QO 账户每周 192 Units、最多 10 个并发请求。注册提升同一身份的上限，保留本周已用额度。每周一北京时间 00:00 切换周账本，无定时扫描、不累积。
 
-- 前端只选择 `fast / thinking`。请求 body 的 `model` 字段生效；兼容 query 参数。具体 provider、model 和计价由服务端配置。
-- 推理强度仅由网页入口调整。网页 Thinking 档可请求 low、medium 或 high（max 封顶为 high）；Fast、QQ/qbot、Minecraft 及没有可信网页身份的请求都由服务端强制设为 non-thinking。
+- Kotshi 普通聊天默认发送 `model: "auto"`，由 Decisions API 根据当前请求和对话上下文选择 `fast` 或 `thinking`。Builder 可以显式选择 `fast` 或 `thinking`。body 的 `model` 字段生效，query 参数仍可覆盖 body。provider、model_id、推理策略与计价均由服务端配置。
+- 模型按各自的 `reasoning.defaultEffort` 与 `reasoning.maxEffort` 控制推理强度。网页入口可请求推理强度；Fast 默认关闭推理，Thinking 默认 medium 且最高为 high。QQ Bot 始终由服务端强制关闭推理。
 - `GET /qo/asking/v1/quota` 返回 `limit`、`used`、`remaining`、Unix 秒 `reset_at`、`paid_credits`、`period: weekly`。
 - `X-Request-ID` 在同一 QQ 身份的所有入口之间防重复，即使跨周也不能重用。
 - 请求按照配置的人民币计价预留；获得所有工具轮次的真实 Usage 后，按 `max(1, ceil(actualCostCny / 0.005))` 结算。优先 Weekly，不足部分使用 Paid Credits，同一请求可跨池扣费。
@@ -382,12 +382,13 @@ Web、QQ Bot 和 Minecraft 在认证后归一到同一个 QQ UID，共享 Weekly
 
 模型别名：
 
+- `auto`（Web/Kotshi 普通聊天）：由 Decisions API 选择 `fast` 或 `thinking`。未配置 Decisions API、请求失败或答案无效时回退到 `fast`。Bot 入口只接受显式档位。
 - `fast`
 - `thinking`
 
-`stream=false` 返回 JSON；`stream=true` 返回 SSE。每个预设通过 provider `models.<preset>.protocol` 显式选择 `responses`、`chat-completions`、`anthropic` 或 `google`（兼容 `gemini`）。Responses 路径把 `reasoning_effort` 转为 `reasoning.effort`；Anthropic 路径按模型 `thinkingMode` 转为 thinking budget 或 `output_config.effort`；Google 路径在 Gemini 3+ 模型上按档位映射为 `thinkingLevel`（`MINIMAL`/`LOW`/`MEDIUM`/`HIGH`），在 Gemini 2.5 模型上映射为 `thinkingBudget`，并保持对外 Chat Completion 格式。所有协议的交互请求均支持启用上游 Web Search；Google 协议支持内置 `googleSearch` 与函数工具混用，并将 `groundingChunks` 来源链接自动拼接到回复末尾；Anthropic 支持 `pause_turn` 续接、搜索与本地工具混用，并返回来源链接。上游需要支持对应搜索功能且账户已启用；Anthropic 搜索失败会返回错误，不会悄悄移除搜索继续请求。工具调用、群上下文、记忆、历史检索和 RAG 在各协议中均可用；工具轮次会完整回传上游 output item，以保留模型需要的 reasoning 上下文。
+`stream=false` 返回 JSON；`stream=true` 返回 SSE。`fast` 与 `thinking` 通过 `working.<mode>.provider` 和 `working.<mode>.model_id` 解析模型，provider 的 `models.<model_id>.protocol` 选择 `responses`、`chat-completions`、`anthropic` 或 `google`（兼容 `gemini`）。客户端只能发送 `auto`、`fast` 或 `thinking`，不能用上游模型名请求路由。Responses 路径把 `reasoning_effort` 转为 `reasoning.effort`；Anthropic 路径按模型 `thinkingMode` 转为 thinking budget 或 `output_config.effort`；Google 路径在 Gemini 3+ 模型上按档位映射为 `thinkingLevel`（`MINIMAL`/`LOW`/`MEDIUM`/`HIGH`），在 Gemini 2.5 模型上映射为 `thinkingBudget`，并保持对外 Chat Completion 格式。所有协议的交互请求均支持启用上游 Web Search；Google 协议支持内置 `googleSearch` 与函数工具混用，并将 `groundingChunks` 来源链接自动拼接到回复末尾；Anthropic 支持 `pause_turn` 续接、搜索与本地工具混用，并返回来源链接。上游需要支持对应搜索功能且账户已启用；Anthropic 搜索失败会返回错误，不会悄悄移除搜索继续请求。工具调用、群上下文、记忆、历史检索和 RAG 在各协议中均可用；工具轮次会完整回传上游 output item，以保留模型需要的 reasoning 上下文。
 
-`reasoning_effort` 支持 `none`、`low`、`medium`、`high`、`xhigh`、`max`，也可传 Responses 形式的 `{"reasoning":{"effort":"high"}}`，两者不可同时出现。后端按档位决定最终强度：Fast 关闭，Thinking 默认 medium，显式 high/max 提升到 high，不按请求内容分类。QQ Bot 入口始终关闭思考，管理员切换档位也不改变。
+`reasoning_effort` 支持 `none`、`low`、`medium`、`high`、`xhigh`、`max`，也可传 Responses 形式的 `{"reasoning":{"effort":"high"}}`，两者不可同时出现。所选模型的 `reasoning.defaultEffort` 决定客户端未传值时的默认强度，`reasoning.maxEffort` 为网页请求设置上限。`max` 请求最高按配置上限处理。QQ Bot 入口始终关闭思考。
 
 流式 SSE 会先发送若干 `data:` JSON 状态帧（`object: "kotshi.status"`），例如
 `{"phase":"analyzing","label":"正在分析问题…"}`、
@@ -511,7 +512,7 @@ qbot 从进程工作目录的 `permissions.json` 读取逐群权限。按目标�
 
 图片端点返回非 2xx 时，`data/llm/toolcall-failure.log` 会记录 `stage=image_generation`、图片模型、端点、实际发送的尺寸/质量/复杂度、HTTP 状态、上游 request ID（若响应头包含）和错误响应；此诊断不包含请求提示词、认证头或端点的查询参数。借此可以区分图片端点失败与主对话模型在工具调用前的失败。
 
-provider 配置文件默认为 `data/llm/providers.json`，可由 `LLM_PROVIDERS_FILE` 覆盖；通过 `LLM_PROVIDER` 选择 provider。每个 provider 必须声明端点，每个模型必须显式配置名称和协议：
+provider 配置文件默认为 `data/llm/providers.json`，可由 `LLM_PROVIDERS_FILE` 覆盖。`LLM_PROVIDER` 选择默认 provider，用于默认上下文、压缩设置和图片生成设置。工作模型由根级 `working` 单独绑定。配置结构示例见 [providers-priced.json](examples/providers-priced.json)。
 
 - `chatCompletionsUrl`
 - `responsesUrl`
@@ -519,27 +520,32 @@ provider 配置文件默认为 `data/llm/providers.json`，可由 `LLM_PROVIDERS
 - `googleUrl`（可选，未配置时默认 `unavailable`，当模型协议选用 `google` / `gemini` 时生效）
 - `token` 或 `tokenFile`
 - `contextWindow`
-- `models.<preset>.model`（上游模型名，任意预设名，至少需配置 `fast` 和 `thinking`）
-- `models.<preset>.protocol`（`responses` / `chat-completions` / `anthropic` / `google`，无默认值；兼容 `antrophic`、`gemini`）
-- `models.<preset>.thinkingMode`（Anthropic / Google 可选：`enabled` / `adaptive` / `disabled`，默认 `enabled`）
+- `models.<model_id>.model`（发往上游的模型名）
+- `models.<model_id>.protocol`（`responses` / `chat-completions` / `anthropic` / `google`，无默认值；兼容 `antrophic`、`gemini`）
+- `models.<model_id>.pricing`（该模型的计价）
+- `models.<model_id>.reasoning.defaultEffort` 与 `models.<model_id>.reasoning.maxEffort`（可选值为 `none`、`low`、`medium`、`high`、`max`）
+- `models.<model_id>.thinkingMode`（Anthropic / Google 可选：`enabled` / `adaptive` / `disabled`，默认 `enabled`）
 - `balanceUrl`（可选）
-- `summary.provider`
-- `summary.model`
-- `summary.contextWindow`
 - `compact.enabled`
 - `compact.triggerTurns`
 - `compact.triggerPercent`
 - `compact.keepTurns`
 - `compact.maxSummaryChars`
 
-会话历史自动压缩由当前 provider 的 `compact` 对象控制：超过 `compact.triggerTurns`
+顶层 `working.fast` 和 `working.thinking` 各含 `provider` 与 `model_id`，引用 `providers.<provider>.models.<model_id>`。model_id 同时确定协议、推理配置与计价，因此同一 mode 可以路由到不同 provider。
+
+顶层 `summary` 独立配置摘要模型，字段为 `provider`、`model_id` 和可选 `contextWindow`。其 provider 与模型必须已在 `providers` 中声明，计价从对应的 `models.<model_id>.pricing` 读取。未配置顶层 `summary` 时，系统使用 `working.fast` 模型作为摘要模型。
+
+顶层 `decision` 配置 Decisions API 的 `endpointUrl`、`model`、`token` 或 `tokenFile`、`timeoutSeconds`。默认 endpoint 为 `https://api.openai.com/v1/decisions`。`model` 必须填写，QAPI3 会将其原样发送给 endpoint，支持网关自定义模型名。Decision 调用作为服务端路由开销，不计入用户模型额度。决策失败、拒答或返回无效档位时回退到 `fast`。
+
+会话历史自动压缩由默认 provider 的 `compact` 对象控制：超过 `compact.triggerTurns`
 （默认 `12`）或估算 token 达到 `compact.triggerPercent`（默认主窗口的 `70%`）时，较早轮次会使用
-`summary.model` 生成滚动摘要，保留最新 `compact.keepTurns`（默认 `4`）轮原文。设置
+`summary.model_id` 生成滚动摘要，保留最新 `compact.keepTurns`（默认 `4`）轮原文。设置
 `compact.enabled=false` 可关闭。
 
-三个端点均按 JSON 原值使用，不会相互推导。不可用端点填写字符串 `"unavaliable"`（也接受 `"unavailable"`）；缺少端点或模型选择不可用端点均视为非法配置。旧的字符串模型配置和 `responsesModels` 必须迁移为模型对象。配置加载时校验所有 provider；非法热更新保留上一个有效快照。
+三个端点均按 JSON 原值使用，不会相互推导。不可用端点填写字符串 `"unavaliable"`（也接受 `"unavailable"`）；缺少端点或模型选择不可用端点均视为非法配置。旧的字符串模型配置和 `responsesModels` 必须迁移为模型对象。旧版根级 `routes` 与 provider 内部 `summary` 仅为迁移期兼容格式，建议改用 `working` 与顶层 `summary`。配置加载时校验所有 provider 和 working 引用；非法热更新保留上一个有效快照。
 
-`summary.model` 必须引用对应 provider 中已声明的预设或模型名，摘要按该模型配置的协议调用；未指定时使用 `fast`。摘要和会话压缩不启用联网搜索或本地工具。
+`summary.model_id` 必须精确引用对应 provider 中已声明的 model_id，不接受上游模型名反查。摘要和会话压缩不启用联网搜索或本地工具。
 
 ## 11. GitHub Webhook
 
@@ -572,28 +578,15 @@ provider 配置文件默认为 `data/llm/providers.json`，可由 `LLM_PROVIDERS
 
 ---
 
-## 13. Thulium 成长系统与 4 个月赛季传承
+## 13. 赛季成长与生涯经验
 
-围绕 `thulium` 节点提供挖掘（`mining`）、攻击（`combat`）、饮食（`diet`）与旅行（`travel`）四维成长持久化与每 4 个月（`YYYY-S1` / `YYYY-S2` / `YYYY-S3`，以 `Asia/Shanghai` 自然季度边界划分）双轨继承结算：当季经验按 `0.28^cycles` 衰减保留为新季继承经验，同时按 `0.20` 沉淀为永久传承底蕴（上限 Lv.10 = `75000`）。
+Thulium 提供挖掘速度（`mining`）、移动与攻击速度（`combat`）、矿物产出（`ore`）三个赛季加成。每 250 XP 升一级，25,000 XP 时达到 Lv.100。每年 1 月、5 月、9 月 1 日北京时间零点开始新赛季。生涯经验跨服共享，每 500 XP 升一级，随玩家长期累计。
 
 | 方法 | 路径 | 认证 | 说明 |
 |---|---|---|---|
-| `GET` | `/qo/thulium/growth/node/player?name=<player>` | 节点令牌（接受 TA） | 读取玩家成长档案；若跨入新赛季则在事务内自动完成双轨继承与旧赛季归档。 |
-| `POST` | `/qo/thulium/growth/node/sync` | 节点令牌（接受 TA） | 提交玩家四维增量（`miningDelta`、`combatDelta`、`dietDelta`、`travelDelta` 均限 `0..50000`）与当季新发现食物/群系 ID 列表。 |
-| `GET` | `/qo/thulium/growth/player?name=<player>` | 公开 | 查询指定玩家的当前赛季成长、传承底蕴与最近 6 季历史归档。 |
-| `GET` | `/qo/thulium/growth/me` | 用户令牌 | 查询当前登录用户（含 TA 与正式 QO 账号）的个人 Thulium 成长档案。 |
-| `GET` | `/qo/thulium/growth/leaderboard?track=<track>&limit=<n>` | 公开 | 查询当前赛季排行榜，`track` 可选 `overall` / `mining` / `combat` / `diet` / `travel`，`limit` 限 `1..50`。 |
+| `GET` | `/qo/thulium/growth/v2/player?name=<player>` | 公开 | 当前赛季的三个 `tracks` 与独立的 `career`。四个进度对象都提供累计 XP（`seasonXp`）、等级、本级起点和下一级起点。 |
+| `GET` | `/qo/thulium/growth/v2/me` | 用户令牌 | 查询当前账号的进度。 |
+| `GET` | `/qo/thulium/growth/v2/leaderboard?track=<track>&limit=<n>` | 公开 | 支持 `overall`（三条赛季经验总和）、`mining`、`combat`、`ore`、`career`，最多 50 条。 |
+| `POST` | `/qo/thulium/growth/v2/node/sync` | 节点令牌 | 槽位 5 提交 `username`、`batchId`（UUID）、`seasonId`、`miningDelta`、`combatDelta`、`oreDelta`、`careerDelta`。其中 `careerDelta` 为三项之和，单批最多 50,000 XP。生存服槽位 1 只可提交 `username`、`batchId`、`careerDelta`。 |
 
-`POST /qo/thulium/growth/node/sync` 请求体示例：
-
-```json
-{
-  "username": "Alice",
-  "miningDelta": 120,
-  "combatDelta": 45,
-  "dietDelta": 30,
-  "travelDelta": 80,
-  "newFoods": ["minecraft:cooked_beef"],
-  "newBiomes": ["minecraft:cherry_grove"]
-}
-```
+同一节点对同一玩家重发相同 `batchId` 只记一次经验。赛季经验归入事件发生时的赛季，延迟上传跨季批次时仍保留生涯经验。

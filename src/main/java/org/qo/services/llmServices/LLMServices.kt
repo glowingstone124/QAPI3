@@ -64,24 +64,19 @@ class LLMServices(
 		promptFile = System.getenv("LLM_SYSTEM_PROMPT_FILE")?.trim()?.takeIf { it.isNotBlank() }?.let(Path::of),
 		fallbackPrompt = "",
 	)
-	enum class MODELS(val alias: String, val apiName: String) {
-		FAST("fast", "deepseek-v4-flash"),
-		THINKING("thinking", "deepseek-v4-pro");
+	enum class MODELS(val alias: String) {
+		FAST("fast"),
+		THINKING("thinking");
 
 		companion object {
 			fun fromRequest(value: String): MODELS? = entries.find {
 				it.name.equals(value, ignoreCase = true) ||
-						it.alias.equals(value, ignoreCase = true) ||
-						it.apiName == value
+						it.alias.equals(value, ignoreCase = true)
 			}
 		}
 	}
 
-	fun modelFromRequest(value: String): MODELS? {
-		return MODELS.fromRequest(value) ?: MODELS.entries.firstOrNull {
-			providers.current().modelName(it) == value
-		}
-	}
+	fun modelFromRequest(value: String): MODELS? = MODELS.fromRequest(value)
 
 	fun modelPresetFromRequest(value: String): String? = value.trim().lowercase()
 		.takeIf { it in setOf("fast", "thinking") }

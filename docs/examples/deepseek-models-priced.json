@@ -1,7 +1,11 @@
 {
-  "fast": {
+  "deepseek-flash": {
     "model": "deepseek-flash",
     "protocol": "anthropic",
+    "reasoning": {
+      "defaultEffort": "none",
+      "maxEffort": "none"
+    },
     "pricing": {
       "inputCnyPerMillion": 1,
       "outputCnyPerMillion": 4,
@@ -15,9 +19,13 @@
       }
     }
   },
-  "thinking": {
+  "deepseek-v4-pro": {
     "model": "deepseek-v4-pro",
     "protocol": "responses",
+    "reasoning": {
+      "defaultEffort": "medium",
+      "maxEffort": "high"
+    },
     "pricing": {
       "inputCnyPerMillion": 4.5,
       "outputCnyPerMillion": 13.5,
@@ -31,8 +39,8 @@
       }
     }
   },
-  "deepseek": {
-    "model": "deepseek-flash",
+  "deepseek-v4-flash": {
+    "model": "deepseek-v4-flash",
     "protocol": "responses",
     "pricing": {
       "inputCnyPerMillion": 1,

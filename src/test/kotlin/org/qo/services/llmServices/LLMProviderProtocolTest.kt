@@ -17,6 +17,11 @@ class LLMProviderProtocolTest {
     private fun configuration(): JsonObject = JsonParser.parseString("""
         {
           "defaultProvider": "mixed",
+          "working": {
+            "fast": {"provider": "mixed", "model_id": "everyday"},
+            "thinking": {"provider": "mixed", "model_id": "reasoner"}
+          },
+          "summary": {"provider": "mixed", "model_id": "claude"},
           "providers": {
             "mixed": {
               "chatCompletionsUrl": "https://gateway.example/chat",
@@ -24,11 +29,10 @@ class LLMProviderProtocolTest {
               "anthropicUrl": "https://gateway.example/messages",
               "token": "test-token",
               "models": {
-                "fast": {"model": "shared-model", "protocol": "chat-completions"},
-                "thinking": {"model": "shared-model", "protocol": "responses"},
+                "everyday": {"model": "shared-model", "protocol": "chat-completions"},
+                "reasoner": {"model": "shared-model", "protocol": "responses", "reasoning": {"defaultEffort": "medium", "maxEffort": "high"}},
                 "claude": {"model": "claude-model", "protocol": "anthropic", "thinkingMode": "adaptive"}
-              },
-              "summary": {"model": "claude"}
+              }
             }
           }
         }
@@ -57,17 +61,21 @@ class LLMProviderProtocolTest {
     @Test fun `capability routes select different providers with their own prices`() {
         val root = configuration()
         val google = provider(root).deepCopy()
-        google.getAsJsonObject("models").getAsJsonObject("thinking").apply {
+        google.getAsJsonObject("models").getAsJsonObject("reasoner").apply {
             addProperty("model", "smart-model")
             add("pricing", JsonParser.parseString("""{"inputCnyPerMillion":2,"outputCnyPerMillion":6}"""))
         }
         root.getAsJsonObject("providers").add("google", google)
-        root.add("routes", JsonParser.parseString("""{"fast":"mixed","thinking":"google"}"""))
+        root.getAsJsonObject("working").add(
+            "thinking",
+            JsonParser.parseString("""{"provider":"google","model_id":"reasoner"}"""),
+        )
         val snapshot = load(root)
         assertEquals("mixed", snapshot.forMode("fast").name)
         assertEquals("google", snapshot.forMode("thinking").name)
         assertEquals("smart-model", snapshot.forMode("thinking").modelName("thinking"))
         assertEquals(java.math.BigDecimal("6"), snapshot.forMode("thinking").modelConfig("thinking").pricing!!.outputCnyPerMillion)
+        assertEquals(LLMReasoningEffort.MEDIUM, snapshot.forMode("thinking").modelConfig("thinking").defaultReasoningEffort)
     }
 
     @Test fun `all three endpoints are required including unused endpoints`() {
@@ -81,7 +89,7 @@ class LLMProviderProtocolTest {
     @Test fun `commandcode endpoint is optional until a model selects it`() {
         val root = configuration()
         assertEquals("unavailable", load(root).commandCodeUrl)
-        provider(root).getAsJsonObject("models").getAsJsonObject("fast").addProperty("protocol", "commandcode")
+        provider(root).getAsJsonObject("models").getAsJsonObject("everyday").addProperty("protocol", "commandcode")
         assertFailsWith<IllegalArgumentException> { load(root) }
         provider(root).addProperty("commandCodeUrl", "https://api.commandcode.ai/alpha/generate")
         val loaded = load(root)
@@ -92,14 +100,14 @@ class LLMProviderProtocolTest {
     @Test fun `google endpoint is optional until a model selects it`() {
         val root = configuration()
         assertEquals("unavailable", load(root).googleUrl)
-        provider(root).getAsJsonObject("models").getAsJsonObject("fast").addProperty("protocol", "google")
+        provider(root).getAsJsonObject("models").getAsJsonObject("everyday").addProperty("protocol", "google")
         assertFailsWith<IllegalArgumentException> { load(root) }
         provider(root).addProperty("googleUrl", "https://generativelanguage.googleapis.com/v1beta")
         val loaded = load(root)
         assertEquals(LLMProtocol.GOOGLE, loaded.protocol("fast"))
         assertEquals("https://generativelanguage.googleapis.com/v1beta", loaded.endpoint(LLMProtocol.GOOGLE))
 
-        provider(root).getAsJsonObject("models").getAsJsonObject("fast").addProperty("protocol", "gemini")
+        provider(root).getAsJsonObject("models").getAsJsonObject("everyday").addProperty("protocol", "gemini")
         val loadedGemini = load(root)
         assertEquals(LLMProtocol.GOOGLE, loadedGemini.protocol("fast"))
     }
@@ -116,25 +124,28 @@ class LLMProviderProtocolTest {
         providers.add("backup", provider(root).deepCopy())
         providers.add("third", provider(root).deepCopy())
         root.add("fallbackProviders", JsonParser.parseString("[\"backup\",\"third\"]"))
-        root.add("routes", JsonParser.parseString("{\"fast\":\"third\"}"))
+        root.getAsJsonObject("working").add(
+            "fast",
+            JsonParser.parseString("""{"provider":"third","model_id":"everyday"}"""),
+        )
         val loaded = load(root)
         assertEquals(listOf("backup", "third"), loaded.forMode("fast").fallbackProviders.map { it.name })
         root.add("fallbackProviders", JsonParser.parseString("[\"backup\",\"backup\"]"))
         assertFailsWith<IllegalArgumentException> { load(root) }
         root.add("fallbackProviders", JsonParser.parseString("[\"missing\"]"))
-        assertFailsWith<IllegalStateException> { load(root) }
+        assertFailsWith<IllegalArgumentException> { load(root) }
     }
 
     @Test fun `unused endpoints accept unavaliable but selected endpoints fail configuration`() {
         val root = configuration()
         val obj = provider(root)
         obj.getAsJsonObject("models").remove("claude")
-        obj.remove("summary")
+        root.remove("summary")
         obj.addProperty("anthropicUrl", "unavaliable")
         assertEquals("unavaliable", load(root).anthropicUrl)
         assertFailsWith<IllegalArgumentException> { load(root).endpoint(LLMProtocol.ANTHROPIC) }
         obj.addProperty("responsesUrl", "unavaliable")
-        assertTrue(assertFailsWith<IllegalArgumentException> { load(root) }.message!!.contains("thinking"))
+        assertTrue(assertFailsWith<IllegalArgumentException> { load(root) }.message!!.contains("reasoner"))
     }
 
     @Test fun `invalid unselected providers are rejected`() {
@@ -148,19 +159,51 @@ class LLMProviderProtocolTest {
     @Test fun `models must explicitly declare a known protocol`() {
         for (value in listOf(null, "unknown")) {
             val root = configuration()
-            val model = provider(root).getAsJsonObject("models").getAsJsonObject("fast")
+            val model = provider(root).getAsJsonObject("models").getAsJsonObject("everyday")
             if (value == null) model.remove("protocol") else model.addProperty("protocol", value)
             assertFailsWith<IllegalArgumentException> { load(root) }
         }
         val root = configuration()
-        provider(root).getAsJsonObject("models").addProperty("fast", "legacy-model")
+        provider(root).getAsJsonObject("models").addProperty("everyday", "legacy-model")
         assertFailsWith<IllegalArgumentException> { load(root) }
     }
 
     @Test fun `summary must use a declared model with an explicit protocol`() {
         val root = configuration()
-        provider(root).getAsJsonObject("summary").addProperty("model", "undeclared-summary")
+        root.getAsJsonObject("summary").addProperty("model_id", "undeclared-summary")
         assertFailsWith<IllegalArgumentException> { load(root) }
+    }
+
+    @Test fun `summary does not resolve an upstream model name as a model_id`() {
+        val root = configuration()
+        root.getAsJsonObject("summary").addProperty("model_id", "shared-model")
+        assertFailsWith<IllegalArgumentException> { load(root) }
+    }
+
+    @Test fun `provider compact settings are read from the compact object`() {
+        val root = configuration()
+        provider(root).add("compact", JsonParser.parseString("""{"triggerTurns":30}"""))
+
+        assertEquals(30, load(root).compact.triggerTurns)
+    }
+
+    @Test fun `model reasoning range rejects a default above its configured maximum`() {
+        val root = configuration()
+        provider(root).getAsJsonObject("models").getAsJsonObject("reasoner")
+            .getAsJsonObject("reasoning").addProperty("maxEffort", "low")
+        assertFailsWith<IllegalArgumentException> { load(root) }
+    }
+
+    @Test fun `decision model names pass through without an official model allowlist`() {
+        val root = configuration()
+        root.add(
+            "decision",
+            JsonParser.parseString(
+                """{"endpointUrl":"https://gateway.example/v1/decisions","model":"custom-router","token":"decision-token"}""",
+            ),
+        )
+
+        assertEquals("custom-router", load(root).decision?.model)
     }
 
     @Test fun `protocol endpoint changes are reloaded and invalid updates retain snapshot`() {
@@ -169,7 +212,7 @@ class LLMProviderProtocolTest {
         Files.writeString(file, root.toString())
         ReloadableLLMProvider(file, reloadDelayMs = 10, pollIntervalMs = 25).use { providers ->
             providers.start()
-            val fast = provider(root).getAsJsonObject("models").getAsJsonObject("fast")
+            val fast = provider(root).getAsJsonObject("models").getAsJsonObject("everyday")
             fast.addProperty("protocol", "anthropic")
             Files.writeString(file, root.toString())
             val deadline = System.nanoTime() + 2_000_000_000L

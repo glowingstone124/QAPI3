@@ -2,7 +2,7 @@ package org.qo.services.llmServices
 
 import com.google.gson.JsonObject
 
-internal enum class LLMReasoningEffort(val wireValue: String) {
+enum class LLMReasoningEffort(val wireValue: String) {
     NONE("none"),
     LOW("low"),
     MEDIUM("medium"),
@@ -15,11 +15,18 @@ internal fun defaultReasoningEffort(source: LLMSource?): LLMReasoningEffort = wh
     else -> LLMReasoningEffort.NONE
 }
 
-internal fun reasoningEffortForMode(source: LLMSource?, mode: String, requested: LLMReasoningEffort): LLMReasoningEffort = when {
-	source != LLMSource.WEB || mode == "fast" -> LLMReasoningEffort.NONE
-	requested in setOf(LLMReasoningEffort.HIGH, LLMReasoningEffort.MAX) -> LLMReasoningEffort.HIGH
-	requested == LLMReasoningEffort.LOW -> LLMReasoningEffort.LOW
-	else -> LLMReasoningEffort.MEDIUM
+internal fun reasoningEffortForMode(
+	source: LLMSource?,
+	mode: String,
+	requested: LLMReasoningEffort,
+	model: LLMModelConfig,
+): LLMReasoningEffort {
+	if (source != LLMSource.WEB) return LLMReasoningEffort.NONE
+	val defaultMaximum = if (mode == "fast") LLMReasoningEffort.NONE else LLMReasoningEffort.HIGH
+	val maximum = model.maxReasoningEffort ?: defaultMaximum
+	if (maximum == LLMReasoningEffort.NONE) return LLMReasoningEffort.NONE
+	val normalizedRequest = if (requested == LLMReasoningEffort.MAX) LLMReasoningEffort.HIGH else requested
+	return if (normalizedRequest.ordinal > maximum.ordinal) maximum else normalizedRequest
 }
 
 internal fun extractEnableMarkdownFlag(request: JsonObject): Boolean {

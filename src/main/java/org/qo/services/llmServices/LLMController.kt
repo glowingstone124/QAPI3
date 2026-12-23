@@ -83,16 +83,15 @@ class LLMController(
 		}
 		val requestedMode = model
 			?: runCatching { com.google.gson.JsonParser.parseString(body).asJsonObject.get("model")?.asString }.getOrNull()
-			?: "fast"
-		if (requestedMode !in setOf(
-				"fast",
-				"thinking"
-			)
-		) return jsonResponse(
-			"""{"error":{"code":"invalid_model","message":"请选择 Fast 或 Thinking"}}""",
+			?: "auto"
+		val normalizedMode = requestedMode.trim().lowercase()
+		if (normalizedMode !in setOf("auto", "fast", "thinking")) return jsonResponse(
+			"""{"error":{"code":"invalid_model","message":"请选择 Auto、Fast 或 Thinking"}}""",
 			HttpStatus.BAD_REQUEST
 		)
-		val useModel = llmServices.modelPresetFromRequest(requestedMode)
+		val useModel = normalizedMode
+			.takeIf { it == "auto" }
+			?: llmServices.modelPresetFromRequest(normalizedMode)
 			?: return jsonResponse(
 				"""{"error":{"message":"请求的模型不存在","type":"invalid_model","code":"invalid_model"}}""",
 				HttpStatus.BAD_REQUEST

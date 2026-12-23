@@ -7,7 +7,13 @@ import com.google.gson.JsonPrimitive
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
+import io.ktor.client.plugins.HttpTimeout
+import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.content.OutgoingContent
+import io.ktor.http.content.TextContent
+import io.ktor.http.headersOf
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -52,6 +58,75 @@ class LLMDispatchTest {
 				assertEquals(key, fixture.history().single()[0])
 				assertEquals("answer", fixture.history().single()[2])
 			}
+		}
+	}
+
+	@Test
+	fun `auto routing forwards arbitrary configured names and settles selected model pricing`() = runBlocking {
+		val configFile = tempDir.resolve("providers-routed.json")
+		Files.writeString(configFile, """
+			{
+			  "defaultProvider": "deepseek",
+			  "working": {
+			    "fast": {"provider": "deepseek", "model_id": "deepseek-v4.1-flash"},
+			    "thinking": {"provider": "kedaya", "model_id": "gpt-6.3-astra"}
+			  },
+			  "decision": {
+			    "endpointUrl": "https://kedaya.example/v1/decisions",
+			    "model": "gpt-6.2-sol",
+			    "token": "decision-token",
+			    "timeoutSeconds": 2
+			  },
+			  "providers": {
+			    "deepseek": {
+			      "chatCompletionsUrl": "https://deepseek.example/chat",
+			      "responsesUrl": "unavailable",
+			      "anthropicUrl": "unavailable",
+			      "token": "deepseek-token",
+			      "models": {
+			        "deepseek-v4.1-flash": {
+			          "model": "deepseek-v4.1-flash",
+			          "protocol": "chat-completions",
+			          "reasoning": {"defaultEffort": "none", "maxEffort": "none"},
+			          "pricing": {"inputCnyPerMillion": 1.5, "outputCnyPerMillion": 6, "cachedInputCnyPerMillion": 0.04}
+			        }
+			      }
+			    },
+			    "kedaya": {
+			      "chatCompletionsUrl": "https://kedaya.example/chat",
+			      "responsesUrl": "unavailable",
+			      "anthropicUrl": "unavailable",
+			      "token": "kedaya-token",
+			      "models": {
+			        "gpt-6.3-astra": {
+			          "model": "gpt-6.3-astra",
+			          "protocol": "chat-completions",
+			          "reasoning": {"defaultEffort": "medium", "maxEffort": "high"},
+			          "pricing": {"inputCnyPerMillion": 10, "outputCnyPerMillion": 40, "cachedInputCnyPerMillion": 1}
+			        }
+			      }
+			    }
+			  }
+			}
+		""".trimIndent())
+
+		Fixture(completion("Routed answer"), HttpStatusCode.OK).use { fixture ->
+			fixture.configure(LLMProvider.fromConfig(configFile))
+			val result = fixture.service.dispatchCompleteChat(body, "token", "auto", "auto-route-1")
+
+			assertEquals(200, result.status)
+			assertEquals("thinking", JsonParser.parseString(result.body).asJsonObject.get("model").asString)
+			assertEquals(1, fixture.decisionRequests)
+			assertEquals("gpt-6.2-sol", fixture.decisionModels.single())
+			assertEquals(1, fixture.requests)
+			assertEquals(listOf("kedaya.example"), fixture.usedHosts)
+			assertEquals(listOf("gpt-6.3-astra"), fixture.upstreamModels)
+			assertEquals(
+				"medium",
+				JsonParser.parseString(fixture.upstreamBodies.single()).asJsonObject.get("reasoning_effort").asString,
+			)
+			assertEquals(java.math.BigDecimal("0.0003"), fixture.store.settlements.single().actualCostCny)
+			assertEquals(1, fixture.store.settlements.single().chargedUnits)
 		}
 	}
 
@@ -319,13 +394,42 @@ class LLMDispatchTest {
 		var requests = 0
 		var responseHandler: (Int) -> Pair<String, HttpStatusCode> = { response to status }
 		val usedProviders = mutableListOf<String>()
+		val usedHosts = mutableListOf<String>()
+		val upstreamModels = mutableListOf<String>()
+		val upstreamBodies = mutableListOf<String>()
+		var decisionRequests = 0
+		val decisionModels = mutableListOf<String>()
 		private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
 		private val client = HttpClient(MockEngine { request ->
-			requests++
-			usedProviders.add(if (request.url.host == "backup.example") "backup" else "test")
-			val (body, code) = responseHandler(requests)
-			respond(body, code)
-		})
+			val requestBody = requestBodyText(request.body)
+			if (request.url.encodedPath.endsWith("/decisions")) {
+				decisionRequests++
+				runCatching {
+					JsonParser.parseString(requestBody).asJsonObject.get("model")?.asString
+				}.getOrNull()?.let(decisionModels::add)
+				respond(
+					"""{"answers":[{"type":"choice","name":"route","choice":"thinking"}]}""",
+					HttpStatusCode.OK,
+					headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+				)
+			} else {
+				requests++
+				usedHosts.add(request.url.host)
+				usedProviders.add(if (request.url.host == "backup.example") "backup" else "test")
+				runCatching {
+					JsonParser.parseString(requestBody).asJsonObject.get("model")?.asString
+				}.getOrNull()?.let(upstreamModels::add)
+				if (requestBody.isNotBlank()) upstreamBodies.add(requestBody)
+				val (responseBody, code) = responseHandler(requests)
+				respond(responseBody, code)
+			}
+		}) { install(HttpTimeout) }
+
+		private fun requestBodyText(body: Any): String = when (body) {
+			is TextContent -> body.text
+			is OutgoingContent.ByteArrayContent -> body.bytes().decodeToString()
+			else -> ""
+		}
 
 		suspend fun configure(provider: LLMProvider) {
 			val principal = LLMPrincipal(42, "Alice", LLMSource.WEB, "Alice")

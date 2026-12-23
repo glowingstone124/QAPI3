@@ -46,7 +46,43 @@ data class LLMModelConfig(
 	val protocol: LLMProtocol,
 	val thinkingMode: String = "enabled",
 	val pricing: LLMModelPricing? = null,
+	val defaultReasoningEffort: LLMReasoningEffort? = null,
+	val maxReasoningEffort: LLMReasoningEffort? = null,
 )
+
+data class LLMProviderModelBinding(
+	val provider: String,
+	val modelId: String,
+)
+
+data class LLMDecisionConfig(
+	val endpointUrl: String,
+	val model: String,
+	val apiToken: String,
+	val timeoutMillis: Long,
+)
+
+data class LLMProviderDefinition(
+	val name: String,
+	val chatCompletionsUrl: String,
+	val responsesUrl: String,
+	val anthropicUrl: String,
+	val commandCodeUrl: String,
+	val googleUrl: String,
+	val apiToken: String,
+	val models: Map<String, LLMModelConfig>,
+	val contextWindow: Int,
+	val compact: LLMCompactConfig,
+	val balanceRelated: BalanceRelated,
+) {
+	fun endpoint(protocol: LLMProtocol): String = when (protocol) {
+		LLMProtocol.CHAT_COMPLETIONS -> chatCompletionsUrl
+		LLMProtocol.RESPONSES -> responsesUrl
+		LLMProtocol.ANTHROPIC -> anthropicUrl
+		LLMProtocol.GOOGLE -> googleUrl
+		LLMProtocol.COMMANDCODE -> commandCodeUrl
+	}.also { require(!LLMProvider.isUnavailable(it)) { "${protocol.wireValue} endpoint is unavailable for provider '$name'" } }
+}
 
 enum class BalanceStructParse(val provider: String) {
 	DEEPSEEK("deepseek"),
@@ -119,15 +155,72 @@ data class LLMProvider(
 	val compact: LLMCompactConfig,
 	val balanceRelated: BalanceRelated,
 	val adminUids: Set<Long> = emptySet(),
-	val routes: Map<String, LLMProvider> = emptyMap(),
 	val fallback: LLMProvider? = null,
 	val fallbackProviders: List<LLMProvider> = emptyList(),
 	val imageGeneration: LLMImageGenerationConfig? = null,
 	val googleUrl: String = "unavailable",
+	val working: Map<String, LLMProviderModelBinding> = emptyMap(),
+	val providerDefinitions: Map<String, LLMProviderDefinition> = emptyMap(),
+	val selectedModelId: String? = null,
+	val selectedMode: String? = null,
+	val fallbackProviderNames: List<String> = emptyList(),
+	val decision: LLMDecisionConfig? = null,
 ) {
-	fun forMode(mode: String): LLMProvider = when {
-		fallback != null && !models.containsKey(mode.lowercase(Locale.ROOT)) -> fallback.forMode(mode)
-		else -> routes[mode.lowercase(Locale.ROOT)]?.copy(fallbackProviders = fallbackProviders) ?: this
+	fun forMode(mode: String): LLMProvider {
+		val normalizedMode = mode.trim().lowercase(Locale.ROOT)
+		if (selectedMode == normalizedMode && selectedModelId != null) return this
+		val binding = working[normalizedMode]
+			?: throw IllegalArgumentException("Unknown LLM working mode '$mode'")
+		val definition = providerDefinitions[binding.provider]
+			?: throw IllegalArgumentException("LLM provider '${binding.provider}' is not configured")
+		require(definition.models.containsKey(binding.modelId)) {
+			"LLM provider '${binding.provider}' has no model_id '${binding.modelId}'"
+		}
+		val routedFallbacks = if (fallbackProviderNames.isEmpty()) {
+			fallbackProviders.map { fallbackProvider ->
+				val fallbackModelId = when {
+					fallbackProvider.selectedModelId != null -> fallbackProvider.selectedModelId
+					fallbackProvider.models.containsKey(binding.modelId) -> binding.modelId
+					fallbackProvider.models.containsKey(normalizedMode) -> normalizedMode
+					else -> throw IllegalArgumentException(
+						"Fallback provider '${fallbackProvider.name}' has no model_id '${binding.modelId}' or '$normalizedMode'",
+					)
+				}
+				if (fallbackProvider.selectedModelId != null) {
+					fallbackProvider
+				} else {
+					fallbackProvider.copy(
+						selectedModelId = fallbackModelId,
+						selectedMode = normalizedMode,
+						fallbackProviders = emptyList(),
+					)
+				}
+			}
+		} else {
+			fallbackProviderNames.map { fallbackName ->
+				val fallbackDefinition = providerDefinitions[fallbackName]
+					?: throw IllegalArgumentException("Fallback provider '$fallbackName' is not configured")
+				val fallbackModelId = when {
+					fallbackDefinition.models.containsKey(binding.modelId) -> binding.modelId
+					fallbackDefinition.models.containsKey(normalizedMode) -> normalizedMode
+					else -> throw IllegalArgumentException(
+						"Fallback provider '$fallbackName' has no model_id '${binding.modelId}' or '$normalizedMode'",
+					)
+				}
+				fromDefinition(
+					fallbackDefinition,
+					fallbackModelId,
+					normalizedMode,
+					fallbackProviders = emptyList(),
+				)
+			}
+		}
+		return fromDefinition(
+			definition,
+			binding.modelId,
+			normalizedMode,
+			fallbackProviders = routedFallbacks,
+		)
 	}
 
 	val mainContextWindow: Int
@@ -139,14 +232,12 @@ data class LLMProvider(
 	val summaryContextWindow: Int
 		get() = summary.contextWindow
 
-	fun modelName(model: LLMServices.MODELS): String = when (model) {
-		LLMServices.MODELS.FAST -> fastModel
-		LLMServices.MODELS.THINKING -> thinkingModel
-	}
+	fun modelName(model: LLMServices.MODELS): String? = modelName(model.alias)
 
-	fun modelName(preset: String): String? = models[preset.lowercase(Locale.ROOT)]?.model
+	fun modelName(preset: String): String? = modelConfigOrNull(preset)?.model
 
-	fun modelConfig(preset: String): LLMModelConfig = models.getValue(preset.lowercase(Locale.ROOT))
+	fun modelConfig(preset: String): LLMModelConfig = modelConfigOrNull(preset)
+		?: throw IllegalArgumentException("LLM model_id or working mode '$preset' is not configured for provider '$name'")
 
 	fun protocol(preset: String): LLMProtocol = modelConfig(preset).protocol
 
@@ -158,11 +249,38 @@ data class LLMProvider(
 		LLMProtocol.COMMANDCODE -> commandCodeUrl
 	}.also { require(!isUnavailable(it)) { "${protocol.wireValue} endpoint is unavailable for provider '$name'" } }
 
-	fun resolvePreset(value: String): String? {
-		val normalized = value.trim().lowercase(Locale.ROOT)
-		return models.keys.firstOrNull { it.equals(normalized, ignoreCase = true) }
-			?: models.entries.firstOrNull { it.value.model.equals(value.trim(), ignoreCase = true) }?.key
+	private fun modelConfigOrNull(modelIdOrMode: String): LLMModelConfig? {
+		selectedModelId?.let { return models[it] }
+		val normalized = modelIdOrMode.trim()
+		val binding = working[normalized.lowercase(Locale.ROOT)]
+		if (binding != null) {
+			return providerDefinitions[binding.provider]?.models?.get(binding.modelId)
+		}
+		return models[normalized]
 	}
+
+	private fun fromDefinition(
+		definition: LLMProviderDefinition,
+		modelId: String,
+		mode: String,
+		fallbackProviders: List<LLMProvider>,
+	): LLMProvider = copy(
+		name = definition.name,
+		chatCompletionsUrl = definition.chatCompletionsUrl,
+		responsesUrl = definition.responsesUrl,
+		anthropicUrl = definition.anthropicUrl,
+		commandCodeUrl = definition.commandCodeUrl,
+		googleUrl = definition.googleUrl,
+		apiToken = definition.apiToken,
+		models = definition.models,
+		contextWindow = definition.contextWindow,
+		compact = definition.compact,
+		balanceRelated = definition.balanceRelated,
+		fallback = null,
+		fallbackProviders = fallbackProviders,
+		selectedModelId = modelId,
+		selectedMode = mode,
+	)
 
 	fun supportsResponses(model: LLMServices.MODELS): Boolean = supportsResponses(model.alias)
 
@@ -177,119 +295,127 @@ data class LLMProvider(
 
 		fun fromConfig(configPath: Path, explicitlySelected: String? = null): LLMProvider {
 			val root = readConfig(configPath)
-			val selected = loadConfig(configPath, explicitlySelected, true, root)
+				?: throw IllegalArgumentException("LLM provider configuration is not found at $configPath")
+			val providers = root.getAsJsonObject("providers")
+				?: throw IllegalArgumentException("providers is not defined in $configPath")
+			require(providers.size() > 0) { "providers must not be empty" }
+			val definitions = providers.entrySet().associate { (name, value) ->
+				require(value.isJsonObject) { "provider '$name' must be an object" }
+				name to readProviderDefinition(name, value.asJsonObject)
+			}
+			val selectedName = explicitlySelected
+				?: root.get("defaultProvider")?.asString?.takeIf { it.isNotBlank() }
+				?: providers.keySet().firstOrNull()
+				?: throw IllegalArgumentException("provider not found")
+			val selectedDefinition = definitions[selectedName]
+				?: throw IllegalArgumentException("LLM provider '$selectedName' is not defined in $configPath")
+			val working = readWorking(root, selectedName, definitions)
+			val fallbackNames = readFallbackProviderNames(root, selectedName, definitions.keys)
+			val legacySummary = providers.getAsJsonObject(selectedName)?.getAsJsonObject("summary")
+			val summaryObject = root.getAsJsonObject("summary") ?: legacySummary
+			val summary = readSummaryConfig(
+				summary = summaryObject,
+				providerDefinitions = definitions,
+				working = working,
+				defaultProviderName = selectedName,
+			)
+			val compactObject = root.getAsJsonObject("compact")
+				?: providers.getAsJsonObject(selectedName)?.getAsJsonObject("compact")
+			val compact = readCompactConfig(compactObject)
+			val imageGeneration = readImageGenerationConfig(
+				providers.getAsJsonObject(selectedName),
+				root,
+			)
+			val fastBinding = working.getValue("fast")
+			val thinkingBinding = working.getValue("thinking")
+			val fastModel = definitions.getValue(fastBinding.provider).models.getValue(fastBinding.modelId).model
+			val thinkingModel = definitions.getValue(thinkingBinding.provider).models.getValue(thinkingBinding.modelId).model
 			if (root?.has("enableCommandCode") == true) {
 				println("[LLM] enableCommandCode is deprecated and ignored")
 			}
-			val rawFallbacks = root?.get("fallbackProviders")
-			if (rawFallbacks == null || rawFallbacks.isJsonNull) return selected
-			require(rawFallbacks.isJsonArray) { "fallbackProviders must be an array of provider names" }
-			val names = rawFallbacks.asJsonArray.map { item ->
-				require(item.isJsonPrimitive && item.asJsonPrimitive.isString && item.asString.isNotBlank()) {
-					"fallbackProviders entries must be provider names"
-				}
-				item.asString.trim()
-			}
-			require(names.distinct().size == names.size && selected.name !in names) { "Duplicate fallback provider" }
-			val fallbacks = names.map { loadConfig(configPath, it, false, root) }
-			return selected.copy(fallbackProviders = fallbacks)
+			return LLMProvider(
+				name = selectedDefinition.name,
+				chatCompletionsUrl = selectedDefinition.chatCompletionsUrl,
+				responsesUrl = selectedDefinition.responsesUrl,
+				anthropicUrl = selectedDefinition.anthropicUrl,
+				commandCodeUrl = selectedDefinition.commandCodeUrl,
+				googleUrl = selectedDefinition.googleUrl,
+				apiToken = selectedDefinition.apiToken,
+				models = selectedDefinition.models,
+				fastModel = fastModel,
+				thinkingModel = thinkingModel,
+				contextWindow = selectedDefinition.contextWindow,
+				summary = summary,
+				compact = compact,
+				balanceRelated = selectedDefinition.balanceRelated,
+				adminUids = readAdminUids(root),
+				imageGeneration = imageGeneration,
+				working = working,
+				providerDefinitions = definitions,
+				fallbackProviderNames = fallbackNames,
+				decision = readDecisionConfig(root),
+			)
 		}
 
 		private fun readCommandCodeModels(configured: JsonObject): Map<String, LLMModelConfig> {
-			val raw = configured.getAsJsonObject("models")
-				?: throw IllegalArgumentException("providers.commandcode.models is required")
-			require(raw.size() > 0) { "providers.commandcode.models must not be empty" }
-			return raw.entrySet().associate { (preset, value) ->
-				require(value.isJsonObject) { "commandcode model '$preset' must declare model and pricing" }
-				val obj = value.asJsonObject
-				val model = obj.get("model")?.asString?.trim().orEmpty()
-				require(model.isNotBlank()) { "commandcode model '$preset' has no model name" }
-				require(!obj.has("protocol") || LLMProtocol.parse(obj.get("protocol").asString) == LLMProtocol.COMMANDCODE) {
-					"commandcode model '$preset' must use commandcode protocol"
+			val models = readModels(configured, "commandcode")
+			require(models.isNotEmpty()) { "providers.commandcode.models must not be empty" }
+			models.forEach { (modelId, model) ->
+				require(model.protocol == LLMProtocol.COMMANDCODE) {
+					"commandcode model '$modelId' must use commandcode protocol"
 				}
-				val pricing = obj.getAsJsonObject("pricing")?.let(LLMModelPricing::fromJson)
-					?: throw IllegalArgumentException("commandcode model '$preset' requires pricing")
-				preset.lowercase(Locale.ROOT) to LLMModelConfig(model, LLMProtocol.COMMANDCODE, pricing = pricing)
-			}.also { require(it.size == raw.size()) { "Duplicate commandcode model presets" } }
+				require(model.pricing != null) { "commandcode model '$modelId' requires pricing" }
+			}
+			return models
 		}
 
-		private fun loadConfig(configPath: Path, explicitlySelected: String?, loadRoutes: Boolean, root: JsonObject? = readConfig(configPath)): LLMProvider {
-			val providers = root?.getAsJsonObject("providers")
-			// Validate every provider, including those that are not currently selected.
-			providers?.entrySet()?.forEach { (name, value) ->
-				require(value.isJsonObject) { "provider '$name' must be an object" }
-				if (name == "commandcode") readCommandCodeModels(value.asJsonObject)
-				else readModels(value.asJsonObject, name)
-			}
-			val selectedName = explicitlySelected
-				?: root?.get("defaultProvider")?.asString?.takeIf { it.isNotBlank() }
-				?: providers?.keySet()?.firstOrNull() ?: throw Exception("provider not found")
-			val configured = providers?.get(selectedName)?.takeIf { it.isJsonObject }?.asJsonObject
-			if (configured == null) {
-				error("LLM provider '$selectedName' is not defined in $configPath")
-			}
-			val token = readToken(configured, selectedName)
+		private fun readProviderDefinition(name: String, configured: JsonObject): LLMProviderDefinition {
+			val models = if (name == "commandcode") readCommandCodeModels(configured) else readModels(configured, name)
 			val balanceUrl = configured.get("balanceUrl")?.takeIf { !it.isJsonNull }?.asString
 				?.takeUnless(::isUnavailable)
-			val models = readModels(configured, selectedName)
-			val fastModel = models["fast"]?.model
-				?: throw Exception("fastModel not defined in $configPath")
-			val thinkingModel = models["thinking"]?.model
-				?: throw Exception("thinkingModel not defined in $configPath")
-			val contextWindow = readContextWindow(configured, "contextWindow", DEFAULT_CONTEXT_WINDOW)
-			val summary = readSummaryConfig(configured, providers, selectedName, contextWindow)
-			val compact = readCompactConfig(configured)
-
-			return LLMProvider(
-				name = selectedName,
-				routes = if (loadRoutes) root?.getAsJsonObject("routes")?.entrySet()?.associate { (mode, provider) ->
-					require(mode in setOf("fast", "thinking")) { "Unknown capability route" }
-					mode to loadConfig(configPath, provider.asString, false, root)
-				} ?: emptyMap() else emptyMap(),
-				chatCompletionsUrl = readEndpoint(configured, selectedName, LLMProtocol.CHAT_COMPLETIONS),
-				responsesUrl = readEndpoint(configured, selectedName, LLMProtocol.RESPONSES),
-				anthropicUrl = readEndpoint(configured, selectedName, LLMProtocol.ANTHROPIC),
-				googleUrl = readEndpoint(configured, selectedName, LLMProtocol.GOOGLE),
-				commandCodeUrl = readEndpoint(configured, selectedName, LLMProtocol.COMMANDCODE),
-				apiToken = token,
+			return LLMProviderDefinition(
+				name = name,
+				chatCompletionsUrl = readEndpoint(configured, name, LLMProtocol.CHAT_COMPLETIONS),
+				responsesUrl = readEndpoint(configured, name, LLMProtocol.RESPONSES),
+				anthropicUrl = readEndpoint(configured, name, LLMProtocol.ANTHROPIC),
+				commandCodeUrl = readEndpoint(configured, name, LLMProtocol.COMMANDCODE),
+				googleUrl = readEndpoint(configured, name, LLMProtocol.GOOGLE),
+				apiToken = readToken(configured, name),
 				models = models,
-				fastModel = fastModel,
-				thinkingModel = thinkingModel,
-				contextWindow = contextWindow,
-				summary = summary,
-				compact = compact,
+				contextWindow = readContextWindow(configured, "contextWindow", DEFAULT_CONTEXT_WINDOW),
+				compact = readCompactConfig(configured.getAsJsonObject("compact")),
 				balanceRelated = BalanceRelated(
 					balanceUrl = balanceUrl,
-					balanceStruct = BalanceStructParse.fromProvider(selectedName),
+					balanceStruct = BalanceStructParse.fromProvider(name),
 				),
-				adminUids = readAdminUids(root),
-				imageGeneration = readImageGenerationConfig(configured, root),
 			)
 		}
 
 		private fun readSummaryConfig(
-			configured: JsonObject,
-			providers: JsonObject?,
-			selectedName: String,
-			mainContextWindow: Int,
+			summary: JsonObject?,
+			providerDefinitions: Map<String, LLMProviderDefinition>,
+			working: Map<String, LLMProviderModelBinding>,
+			defaultProviderName: String,
 		): LLMSummaryConfig {
-			val summary = configured.getAsJsonObject("summary")
-			val providerName = summary?.get("provider")?.asString?.trim()?.takeIf { it.isNotBlank() } ?: selectedName
-			val summaryProvider = providers?.get(providerName)?.takeIf { it.isJsonObject }?.asJsonObject
+			val defaultBinding = working.getValue("fast")
+			val providerName = summary?.get("provider")?.asString?.trim()?.takeIf { it.isNotBlank() }
+				?: if (summary == null) defaultBinding.provider else defaultProviderName
+			val provider = providerDefinitions[providerName]
 				?: throw IllegalArgumentException("summary provider '$providerName' is not defined")
-			val models = readModels(summaryProvider, providerName)
-			val configuredModel = summary?.get("model")?.asString?.trim()?.takeIf { it.isNotBlank() }
-			val model = configuredModel?.let { requested ->
-				models[requested.lowercase(Locale.ROOT)]
-					?: models.values.firstOrNull { it.model == requested }
-					?: throw IllegalArgumentException("summary model '$requested' must be declared in provider '$providerName' models")
-			} ?: models.getValue("fast")
+			val configuredModelId = summary?.get("model_id")?.asString?.trim()?.takeIf { it.isNotBlank() }
+				?: summary?.get("model")?.asString?.trim()?.takeIf { it.isNotBlank() }
+			val modelId = configuredModelId
+				?: defaultBinding.modelId.takeIf { defaultBinding.provider == providerName }
+				?: provider.models.keys.firstOrNull { it == "fast" }
+				?: throw IllegalArgumentException("summary.model_id is required for provider '$providerName'")
+			val model = provider.models[modelId]
+				?: throw IllegalArgumentException("summary model_id '$modelId' is not declared in provider '$providerName' models")
 			return LLMSummaryConfig(
 				providerName = providerName,
-				endpointUrl = readEndpoint(summaryProvider, providerName, model.protocol),
-				apiToken = readToken(summaryProvider, providerName),
+				endpointUrl = provider.endpoint(model.protocol),
+				apiToken = provider.apiToken,
 				model = model.model,
-				contextWindow = readContextWindow(summary, "contextWindow", mainContextWindow),
+				contextWindow = readContextWindow(summary, "contextWindow", provider.contextWindow),
 				protocol = model.protocol,
 				thinkingMode = model.thinkingMode,
 				pricing = model.pricing,
@@ -301,25 +427,143 @@ data class LLMProvider(
 			require(!configured.has("responsesModels")) { "provider '$providerName': replace responsesModels with models.<preset>.protocol" }
 			val models = configured.getAsJsonObject("models")
 				?: throw IllegalArgumentException("models not defined in provider '$providerName'")
-			return models.entrySet().associate { (alias, value) ->
-				require(value.isJsonObject) { "provider '$providerName' model '$alias' must declare model and protocol" }
+			require(models.size() > 0) { "provider '$providerName' models must not be empty" }
+			val parsedModels = LinkedHashMap<String, LLMModelConfig>()
+			models.entrySet().forEach { (rawModelId, value) ->
+				val modelId = rawModelId.trim()
+				require(modelId.isNotBlank()) { "Empty model_id in provider '$providerName'" }
+				require(!parsedModels.containsKey(modelId)) { "Duplicate model_id '$modelId' in provider '$providerName'" }
+				require(value.isJsonObject) { "provider '$providerName' model '$modelId' must declare model and protocol" }
 				val obj = value.asJsonObject
 				val model = obj.get("model")?.asString?.trim().orEmpty()
-				require(model.isNotBlank()) { "provider '$providerName' model '$alias' has no model name" }
+				require(model.isNotBlank()) { "provider '$providerName' model '$modelId' has no model name" }
 				val protocol = LLMProtocol.parse(obj.get("protocol")?.asString
-					?: throw IllegalArgumentException("provider '$providerName' model '$alias' has no protocol"))
+					?: throw IllegalArgumentException("provider '$providerName' model '$modelId' has no protocol"))
 				require(!isUnavailable(endpoints.getValue(protocol))) {
-					"provider '$providerName' model '$alias' selects unavailable ${protocol.endpointKey}"
+					"provider '$providerName' model '$modelId' selects unavailable ${protocol.endpointKey}"
 				}
 				val thinkingMode = obj.get("thinkingMode")?.asString ?: "enabled"
-				require(thinkingMode in setOf("enabled", "adaptive", "disabled")) { "Invalid thinkingMode for '$providerName/$alias'" }
-				val normalized = alias.trim().lowercase(Locale.ROOT)
-				require(normalized.isNotBlank()) { "Empty model preset in provider '$providerName'" }
-				normalized to LLMModelConfig(model, protocol, thinkingMode, obj.getAsJsonObject("pricing")?.let(LLMModelPricing::fromJson))
-			}.also {
-				require(it.containsKey("fast") && it.containsKey("thinking")) { "provider '$providerName' must declare fast and thinking models" }
-				require(it.size == models.size()) { "Duplicate normalized model presets in provider '$providerName'" }
+				require(thinkingMode in setOf("enabled", "adaptive", "disabled")) { "Invalid thinkingMode for '$providerName/$modelId'" }
+				val reasoning = obj.getAsJsonObject("reasoning")
+				val defaultEffort = reasoning?.get("defaultEffort")?.asString?.let(::parseReasoningEffort)
+				val maxEffort = reasoning?.get("maxEffort")?.asString?.let(::parseReasoningEffort)
+				require(defaultEffort == null || maxEffort == null || defaultEffort.ordinal <= maxEffort.ordinal) {
+					"reasoning.defaultEffort cannot exceed reasoning.maxEffort for '$providerName/$modelId'"
+				}
+				parsedModels[modelId] = LLMModelConfig(
+					model = model,
+					protocol = protocol,
+					thinkingMode = thinkingMode,
+					pricing = obj.getAsJsonObject("pricing")?.let(LLMModelPricing::fromJson),
+					defaultReasoningEffort = defaultEffort,
+					maxReasoningEffort = maxEffort,
+				)
 			}
+			return parsedModels
+		}
+
+		private fun readWorking(
+			root: JsonObject,
+			defaultProviderName: String,
+			providerDefinitions: Map<String, LLMProviderDefinition>,
+		): Map<String, LLMProviderModelBinding> {
+			val rawWorking = root.getAsJsonObject("working")
+			val working = when {
+				rawWorking != null -> {
+					require(!root.has("routes")) { "Use working instead of routes, not both" }
+					val modes = setOf("fast", "thinking")
+					require(rawWorking.keySet() == modes) { "working must define exactly fast and thinking" }
+					modes.associateWith { mode ->
+						val rawBinding = rawWorking.get(mode)
+						require(rawBinding != null && rawBinding.isJsonObject) {
+							"working.$mode must define provider and model_id"
+						}
+						val binding = rawBinding.asJsonObject
+						val provider = binding.get("provider")?.asString?.trim().orEmpty()
+						val modelId = binding.get("model_id")?.asString?.trim().orEmpty()
+						require(provider.isNotBlank()) { "working.$mode.provider is required" }
+						require(modelId.isNotBlank()) { "working.$mode.model_id is required" }
+						LLMProviderModelBinding(provider, modelId)
+					}
+				}
+				root.getAsJsonObject("routes") != null -> {
+					println("[LLM] routes is deprecated; use working.<mode>.provider and model_id")
+					val routes = root.getAsJsonObject("routes")
+					setOf("fast", "thinking").associateWith { mode ->
+						val provider = routes?.get(mode)?.asString?.trim()?.takeIf { it.isNotBlank() }
+							?: defaultProviderName
+						LLMProviderModelBinding(provider, mode)
+					}
+				}
+				else -> {
+					println("[LLM] legacy model presets are active; define working.fast and working.thinking")
+					mapOf(
+						"fast" to LLMProviderModelBinding(defaultProviderName, "fast"),
+						"thinking" to LLMProviderModelBinding(defaultProviderName, "thinking"),
+					)
+				}
+			}
+			working.forEach { (mode, binding) ->
+				val definition = providerDefinitions[binding.provider]
+					?: throw IllegalArgumentException("working.$mode references unknown provider '${binding.provider}'")
+				require(definition.models.containsKey(binding.modelId)) {
+					"working.$mode references unknown model_id '${binding.modelId}' in provider '${binding.provider}'"
+				}
+			}
+			return working
+		}
+
+		private fun readFallbackProviderNames(
+			root: JsonObject,
+			selectedProviderName: String,
+			providerNames: Set<String>,
+		): List<String> {
+			val rawFallbacks = root.get("fallbackProviders")?.takeUnless { it.isJsonNull } ?: return emptyList()
+			require(rawFallbacks.isJsonArray) { "fallbackProviders must be an array of provider names" }
+			val names = rawFallbacks.asJsonArray.map { item ->
+				require(item.isJsonPrimitive && item.asJsonPrimitive.isString && item.asString.isNotBlank()) {
+					"fallbackProviders entries must be provider names"
+				}
+				item.asString.trim()
+			}
+			require(names.distinct().size == names.size && selectedProviderName !in names) {
+				"Duplicate fallback provider"
+			}
+			names.forEach { name ->
+				require(name in providerNames) { "Fallback provider '$name' is not defined" }
+			}
+			return names
+		}
+
+		private fun readDecisionConfig(root: JsonObject): LLMDecisionConfig? {
+			val configured = root.getAsJsonObject("decision") ?: return null
+			val token = readTokenValue(configured)
+			require(token.isNotBlank()) { "decision requires token or tokenFile" }
+			val endpointUrl = configured.get("endpointUrl")?.asString?.trim()
+				?.takeIf { it.isNotBlank() } ?: DEFAULT_DECISIONS_URL
+			val uri = runCatching { URI(endpointUrl) }.getOrNull()
+			require(uri != null && uri.scheme in setOf("http", "https") && !uri.host.isNullOrBlank()) {
+				"decision.endpointUrl must be an HTTP URL"
+			}
+			val model = configured.get("model")?.asString?.trim().orEmpty()
+			require(model.isNotBlank()) { "decision.model is required" }
+			val timeoutSeconds = readLong(configured, "timeoutSeconds", DEFAULT_DECISIONS_TIMEOUT_SECONDS)
+				.also { require(it in 1..30) { "decision.timeoutSeconds must be between 1 and 30" } }
+			return LLMDecisionConfig(
+				endpointUrl = endpointUrl,
+				model = model,
+				apiToken = token,
+				timeoutMillis = timeoutSeconds * 1000L,
+			)
+		}
+
+		private fun parseReasoningEffort(value: String): LLMReasoningEffort = when (value.trim().lowercase(Locale.ROOT)) {
+			"none" -> LLMReasoningEffort.NONE
+			"low" -> LLMReasoningEffort.LOW
+			"medium" -> LLMReasoningEffort.MEDIUM
+			"high", "xhigh" -> LLMReasoningEffort.HIGH
+			"max" -> LLMReasoningEffort.MAX
+			else -> throw IllegalArgumentException("reasoning effort must be none, low, medium, high, xhigh or max")
 		}
 
 		fun isUnavailable(value: String): Boolean = value.trim().lowercase(Locale.ROOT) in setOf("unavaliable", "unavailable")
@@ -345,8 +589,7 @@ data class LLMProvider(
 					runCatching { Files.readString(Path.of(tokenFile)).trim() }.getOrDefault("")
 				} ?: throw Exception("token param not found in provider $providerName")
 
-		private fun readCompactConfig(configured: JsonObject): LLMCompactConfig {
-			val compact = configured.getAsJsonObject("compact")
+		private fun readCompactConfig(compact: JsonObject?): LLMCompactConfig {
 			return LLMCompactConfig(
 				enabled = readBoolean(compact, "enabled", true),
 				triggerTurns = readInt(compact, "triggerTurns", DEFAULT_COMPACT_TRIGGER_TURNS).also {
@@ -454,6 +697,8 @@ data class LLMProvider(
 		private const val DEFAULT_COMPACT_TRIGGER_PERCENT = 70
 		private const val DEFAULT_COMPACT_KEEP_TURNS = 4
 		private const val DEFAULT_COMPACT_MAX_SUMMARY_CHARS = 8_000
+		private const val DEFAULT_DECISIONS_URL = "https://api.openai.com/v1/decisions"
+		private const val DEFAULT_DECISIONS_TIMEOUT_SECONDS = 8L
 
 		private fun readConfig(path: Path): JsonObject? {
 			if (!Files.isRegularFile(path)) return null

@@ -7,19 +7,63 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 
 class LLMRequestOptionsTest {
+    private val responsesModel = LLMModelConfig(
+        model = "test-model",
+        protocol = LLMProtocol.RESPONSES,
+    )
+
     @Test
     fun `only web can choose thinking strength while other sources stay non thinking`() {
         for (source in listOf(LLMSource.QQ, LLMSource.MINECRAFT, null)) {
             for (mode in listOf("fast", "thinking")) {
                 for (requested in LLMReasoningEffort.entries) {
-                    assertEquals(LLMReasoningEffort.NONE, reasoningEffortForMode(source, mode, requested))
+                    assertEquals(LLMReasoningEffort.NONE, reasoningEffortForMode(source, mode, requested, responsesModel))
                 }
             }
         }
-        assertEquals(LLMReasoningEffort.NONE, reasoningEffortForMode(LLMSource.WEB, "fast", LLMReasoningEffort.MAX))
-        assertEquals(LLMReasoningEffort.MEDIUM, reasoningEffortForMode(LLMSource.WEB, "thinking", LLMReasoningEffort.NONE))
-        assertEquals(LLMReasoningEffort.LOW, reasoningEffortForMode(LLMSource.WEB, "thinking", LLMReasoningEffort.LOW))
-        assertEquals(LLMReasoningEffort.HIGH, reasoningEffortForMode(LLMSource.WEB, "thinking", LLMReasoningEffort.HIGH))
+        assertEquals(
+            LLMReasoningEffort.NONE,
+            reasoningEffortForMode(LLMSource.WEB, "fast", LLMReasoningEffort.MAX, responsesModel),
+        )
+        assertEquals(
+            LLMReasoningEffort.MEDIUM,
+            reasoningEffortForMode(
+                LLMSource.WEB,
+                "thinking",
+                defaultReasoningEffort(LLMSource.WEB),
+                responsesModel,
+            ),
+        )
+        assertEquals(
+            LLMReasoningEffort.LOW,
+            reasoningEffortForMode(LLMSource.WEB, "thinking", LLMReasoningEffort.LOW, responsesModel),
+        )
+        assertEquals(
+            LLMReasoningEffort.HIGH,
+            reasoningEffortForMode(LLMSource.WEB, "thinking", LLMReasoningEffort.HIGH, responsesModel),
+        )
+    }
+
+    @Test
+    fun `configured model reasoning default and maximum are applied`() {
+        val configuredModel = responsesModel.copy(
+            defaultReasoningEffort = LLMReasoningEffort.LOW,
+            maxReasoningEffort = LLMReasoningEffort.MEDIUM,
+        )
+
+        assertEquals(
+            LLMReasoningEffort.LOW,
+            reasoningEffortForMode(
+                LLMSource.WEB,
+                "thinking",
+                configuredModel.defaultReasoningEffort!!,
+                configuredModel,
+            ),
+        )
+        assertEquals(
+            LLMReasoningEffort.MEDIUM,
+            reasoningEffortForMode(LLMSource.WEB, "thinking", LLMReasoningEffort.HIGH, configuredModel),
+        )
     }
 
     @Test

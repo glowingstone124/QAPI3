@@ -12,10 +12,13 @@ internal suspend fun LLMServices.dispatchCompleteChat(
 	conversationId: String? = null,
 ): LLMNonStreamResult {
 	val principal = authenticateWeb(token) ?: return LLMNonStreamResult(401, errorJson("invalid_token", "权限验证失败"))
+	val providerConfig = providers.current()
+	val selectedMode = resolveWebWorkingMode(body, model, providerConfig)
+		?: return LLMNonStreamResult(400, errorJson("model_not_available", "请求的模型不可用"))
 	val resolvedConvId = conversationId ?: extractConversationId(body)
-	val requester = principal.toRequester(conversationId = resolvedConvId, model = model)
-	val provider = providers.current().forMode(model)
-	return completeAuthenticatedChat(body, principal, requester, model, provider, "chat", clientRequestId)
+	val requester = principal.toRequester(conversationId = resolvedConvId, model = selectedMode)
+	val provider = providerConfig.forMode(selectedMode)
+	return completeAuthenticatedChat(body, principal, requester, selectedMode, provider, "chat", clientRequestId)
 }
 
 internal suspend fun LLMServices.dispatchStreamChat(
@@ -27,13 +30,16 @@ internal suspend fun LLMServices.dispatchStreamChat(
 ): LLMStreamResult {
 	val principal = authenticateWeb(token)
 		?: return LLMStreamResult(401, flowOfText(errorJson("invalid_token", "权限验证失败")))
+	val providerConfig = providers.current()
+	val selectedMode = resolveWebWorkingMode(body, model, providerConfig)
+		?: return LLMStreamResult(400, flowOfText(errorJson("model_not_available", "请求的模型不可用")))
 	val resolvedConvId = conversationId ?: extractConversationId(body)
-	val requester = principal.toRequester(conversationId = resolvedConvId, model = model)
-	val provider = providers.current().forMode(model)
+	val requester = principal.toRequester(conversationId = resolvedConvId, model = selectedMode)
+	val provider = providerConfig.forMode(selectedMode)
 	if (provider.apiToken.isBlank() && provider.fallbackProviders.isEmpty()) {
 		return LLMStreamResult(500, flowOfText(errorJson("server_error", "LLM 上游令牌未配置")))
 	}
-	val request = normalizeRequest(body, true, requester, model, provider)
+	val request = normalizeRequest(body, true, requester, selectedMode, provider)
 	val requestId = insertAccessRecord(principal, request.preset, true, requester.groupName)
 	val quota = reserveQuota(principal, clientRequestId, request, provider, requester.groupId)
 	quotaStreamFailure(quota, principal)?.let {
@@ -74,14 +80,26 @@ internal suspend fun LLMServices.dispatchCompleteBotChat(
 	}
 	val principal = qqPrincipal(qqUid, qqName)
 		?: return LLMNonStreamResult(403, errorJson("blocked_user", "该用户暂时不能使用此功能"))
+	val modelPreset = modelPresetFromRequest(model)
+		?: return LLMNonStreamResult(400, errorJson("model_not_available", "请求的模型不可用"))
 	val decodedGroupName = qqGroupName?.takeIf { it.isNotBlank() }?.let { decodeHeader(it) }
 		?: extractGroupNameFromBody(body)
 		?: qqGroupId?.let { "group:$it" }
 	val requester = principal.toRequester(groupId = qqGroupId, groupName = decodedGroupName, messageId = qqMessageId)
-	val provider = providers.current().forMode(model)
-	val modelPreset = modelPresetFromRequest(model)
-		?: return LLMNonStreamResult(400, errorJson("model_not_available", "请求的模型不可用"))
+	val provider = providers.current().forMode(modelPreset)
 	return completeAuthenticatedChat(body, principal, requester, modelPreset, provider, "bot", clientRequestId)
+}
+
+private suspend fun LLMServices.resolveWebWorkingMode(
+	body: String,
+	requestedModel: String,
+	providerConfig: LLMProvider,
+): String? {
+	val normalized = requestedModel.trim().lowercase()
+	return when (normalized) {
+		"auto" -> chooseWorkingMode(body, providerConfig)
+		else -> modelPresetFromRequest(normalized)
+	}
 }
 
 internal suspend fun LLMServices.dispatchCompleteMinecraftChat(

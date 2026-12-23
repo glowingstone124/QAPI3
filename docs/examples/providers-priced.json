@@ -1,6 +1,27 @@
 {
   "defaultProvider": "deepseek",
   "adminUids": [],
+  "working": {
+    "fast": {
+      "provider": "deepseek",
+      "model_id": "deepseek-flash"
+    },
+    "thinking": {
+      "provider": "google",
+      "model_id": "gemini-2.5-pro"
+    }
+  },
+  "decision": {
+    "endpointUrl": "https://gateway.example/v1/decisions",
+    "model": "decision-router",
+    "tokenFile": "data/llm/openai.token",
+    "timeoutSeconds": 8
+  },
+  "summary": {
+    "provider": "google",
+    "model_id": "gemini-3.8-flash",
+    "contextWindow": 65536
+  },
   "imageGeneration": {
     "endpointUrl": "https://api.openai.com/v1/images/generations",
     "tokenFile": "data/llm/openai.token",
@@ -19,9 +40,13 @@
       "tokenFile": "data/llm/deepseek.token",
       "contextWindow": 524288,
       "models": {
-        "fast": {
+        "deepseek-flash": {
           "model": "deepseek-flash",
           "protocol": "anthropic",
+          "reasoning": {
+            "defaultEffort": "none",
+            "maxEffort": "none"
+          },
           "pricing": {
             "inputCnyPerMillion": 1,
             "outputCnyPerMillion": 4,
@@ -50,9 +75,13 @@
             }
           }
         },
-        "thinking": {
+        "deepseek-v4-pro": {
           "model": "deepseek-v4-pro",
           "protocol": "responses",
+          "reasoning": {
+            "defaultEffort": "medium",
+            "maxEffort": "high"
+          },
           "pricing": {
             "inputCnyPerMillion": 4.5,
             "outputCnyPerMillion": 13.5,
@@ -81,8 +110,8 @@
             }
           }
         },
-        "deepseek": {
-          "model": "deepseek-flash",
+        "deepseek-v4-flash": {
+          "model": "deepseek-v4-flash",
           "protocol": "responses",
           "pricing": {
             "inputCnyPerMillion": 1,
@@ -113,11 +142,6 @@
           }
         }
       },
-      "summary": {
-        "provider": "teamorouter",
-        "model": "deepseek-free",
-        "contextWindow": 524288
-      },
       "compact": {
         "enabled": true,
         "triggerTurns": 30,
@@ -134,39 +158,38 @@
       "tokenFile": "data/llm/teamorouter.token",
       "contextWindow": 524288,
       "models": {
-        "fast": {
+        "gpt-5.6-luna": {
           "model": "gpt-5.6-luna",
-          "protocol": "responses"
+          "protocol": "responses",
+          "reasoning": {
+            "defaultEffort": "none",
+            "maxEffort": "none"
+          }
         },
-        "glm": {
+        "glm-5.3-flash-free": {
           "model": "glm-5.3-flash-free",
           "protocol": "responses"
         },
-        "gemini": {
+        "gemini-3.5-flash-lite": {
           "model": "gemini-3.5-flash-lite",
           "protocol": "chat-completions"
         },
-        "deepseek": {
+        "deepseek-v4-flash-vision-exp": {
           "model": "deepseek-v4-flash-vision-exp",
-          "protocol": "responses"
-        },
-        "luna": {
-          "model": "gpt-5.6-luna",
           "protocol": "responses"
         },
         "deepseek-free": {
           "model": "deepseek-flash-free",
           "protocol": "responses"
         },
-        "thinking": {
+        "gpt-6-astra": {
           "model": "gpt-6-astra",
-          "protocol": "chat-completions"
+          "protocol": "chat-completions",
+          "reasoning": {
+            "defaultEffort": "medium",
+            "maxEffort": "high"
+          }
         }
-      },
-      "summary": {
-        "provider": "teamorouter",
-        "model": "deepseek-free",
-        "contextWindow": 524288
       },
       "compact": {
         "enabled": true,
@@ -184,10 +207,14 @@
       "tokenFile": "data/llm/google.token",
       "contextWindow": 1048576,
       "models": {
-        "fast": {
+        "gemini-3.8-flash": {
           "model": "gemini-3.8-flash",
           "protocol": "google",
           "thinkingMode": "adaptive",
+          "reasoning": {
+            "defaultEffort": "none",
+            "maxEffort": "none"
+          },
           "pricing": {
             "inputCnyPerMillion": 0.7,
             "outputCnyPerMillion": 2.8,
@@ -195,10 +222,14 @@
             "callCostCny": 0
           }
         },
-        "thinking": {
+        "gemini-2.5-pro": {
           "model": "gemini-2.5-pro",
           "protocol": "google",
           "thinkingMode": "enabled",
+          "reasoning": {
+            "defaultEffort": "medium",
+            "maxEffort": "high"
+          },
           "pricing": {
             "inputCnyPerMillion": 8.75,
             "outputCnyPerMillion": 35.0,
@@ -206,11 +237,6 @@
             "callCostCny": 0
           }
         }
-      },
-      "summary": {
-        "provider": "google",
-        "model": "fast",
-        "contextWindow": 65536
       },
       "compact": {
         "enabled": true,

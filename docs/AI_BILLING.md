@@ -14,13 +14,20 @@ Reset 卡只重置周用量。旧窗口的延迟结算、失败退款和系统�
 
 **回滚：** 所有实例先统一关闭开关，保留新代码和数据表，让所有已标记的对话及生图继续在原窗口结算或退款。确认在途请求和待对账请求处理完毕后再回退程序版本。个人周比例可以独立恢复为 100。
 
-服务端 `data/llm/providers.json` 支持顶层路由：
+服务端 `data/llm/providers.json` 用 `working` 独立绑定模型档位：
 
 ```json
-"routes": { "fast": "deepseek", "thinking": "google" }
+"working": {
+  "fast": { "provider": "deepseek", "model_id": "deepseek-flash" },
+  "thinking": { "provider": "google", "model_id": "gemini-2.5-pro" }
+},
+"summary": {
+  "provider": "deepseek",
+  "model_id": "deepseek-flash"
+}
 ```
 
-每个 provider 继续声明 `fast`、`thinking` 模型与各协议 endpoint。`models.<alias>.pricing` 必须配置准确的人民币价格：
+每个 provider 在 `models` 中按 `model_id` 声明模型、协议、推理设置与价格。`working` 可以把两个档位路由到不同 provider；`summary` 单独引用 provider 和 model_id。每个可计费模型的 `models.<model_id>.pricing` 都应配置准确的人民币价格：
 
 ```json
 "pricing": {
@@ -33,11 +40,11 @@ Reset 卡只重置周用量。旧窗口的延迟结算、失败退款和系统�
 
 以上数字只说明字段格式，不是模型报价。部署前按实际 API 供应商账单配置全部模型（含摘要模型），外币价格需先换算为人民币。`callCostCny` 用于每次调用固定成本；token 之外的搜索等费用须包含在供应商计价配置中。价格在一次请求内保持同一配置快照。缺失模型计价时阻止聊天调用，摘要则跳过。
 
-聊天返回 `pricing_unavailable` 表示所选路由的 `models.<alias>.pricing` 缺失，不是 QQ 用户未注册或每周额度不足。服务端日志会指出 provider、档位和模型；在实际部署的 providers.json 中补充供应商计价后，配置热重载即可恢复。`quota_unavailable` 则表示额度扣额失败；服务端记录失败类别与 SQL 状态/错误码，不记录令牌或请求内容。取消请求继续传播取消状态。
+聊天返回 `pricing_unavailable` 表示所选路由的 `models.<model_id>.pricing` 缺失，不是 QQ 用户未注册或每周额度不足。服务端日志会指出 provider、档位和模型；在实际部署的 providers.json 中补充供应商计价后，配置热重载即可恢复。`quota_unavailable` 则表示额度扣额失败；服务端记录失败类别与 SQL 状态/错误码，不记录令牌或请求内容。取消请求继续传播取消状态。
 
 当前 DeepSeek 配置可直接把 [带计价的 models 配置](examples/deepseek-models-priced.json) 放到 `data/llm/providers.json` 的 `providers.deepseek.models`。这是 models 片段，不是整个 providers.json；端点、tokenFile 与其他供应商配置保留。报价核对于 2026-09-13 的 [官方人民币价格表](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)：Flash 空闲缓存输入/未缓存输入/输出为 0.02/1/4 元每百万 tokens，Pro 为 0.15/4.5/13.5 元；高峰均为两倍。`pricing.schedule` 显式声明时区、ISO 星期（1=周一）及起止时间，高峰区间含起点、不含终点。每次请求在预留前固定计价，跨时段结算使用同一价格，避免重复应用倍数。不为其他供应商猜测价格；未配置计价的摘要仍跳过。
 
-Fast 默认关闭思考；Thinking 默认 medium。只有显式 high/max 参数才提升到 high，不通过关键词识别任务。QQ 入口始终关闭思考，切换档位不改变此策略。前端只显示能力档位，响应的 model 使用档位别名。
+Kotshi 普通聊天用 `auto` 调用 Decisions API，根据请求复杂度选择 `fast` 或 `thinking`。决策请求失败或无效时选择 `fast`，Decision 调用作为服务端开销，不计入用户额度。模型的 `reasoning.defaultEffort` 与 `reasoning.maxEffort` 控制默认推理强度和网页请求上限。QQ 入口始终关闭思考。前端只显示档位别名，不发送上游模型名。
 
 官方参考：[DeepSeek models/pricing](https://api-docs.deepseek.com/quick_start/pricing)、[Gemini OpenAI compatibility](https://ai.google.dev/gemini-api/docs/openai)、[Afdian API](https://guide.afdian.com/creator/developer)。Webhook RSA 公钥和 `custom_order_id` 行为依据本次提供的开发者文档。
 

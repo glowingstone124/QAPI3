@@ -24,8 +24,12 @@ internal suspend fun LLMServices.normalizeRequest(
 	obj.remove("conversationId")
 	val enableMarkdown = extractEnableMarkdownFlag(obj)
 	val requesterSource = LLMSource.entries.firstOrNull { it.value == requester?.source }
-	val requestedEffort = extractReasoningEffort(obj, LLMReasoningEffort.MEDIUM)
-	val reasoningEffort = reasoningEffortForMode(requesterSource, model, requestedEffort)
+	val modelConfig = provider.modelConfig(model)
+	val requestedEffort = extractReasoningEffort(
+		obj,
+		modelConfig.defaultReasoningEffort ?: defaultReasoningEffort(requesterSource),
+	)
+	val reasoningEffort = reasoningEffortForMode(requesterSource, model, requestedEffort, modelConfig)
 	val resolvedModel = provider.modelName(model) ?: throw IllegalArgumentException("请求的模型不可用")
 	obj.addProperty("model", resolvedModel)
 	if (provider.protocol(model) == LLMProtocol.CHAT_COMPLETIONS) {
