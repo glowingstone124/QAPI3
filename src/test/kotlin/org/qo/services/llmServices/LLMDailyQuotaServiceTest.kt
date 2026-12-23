@@ -147,24 +147,37 @@ class LLMDailyQuotaServiceTest {
     }
 
     @Test
-    fun `promotion expiry restores base limits without resetting existing usage`(): Unit = runBlocking {
+    fun `Christmas promotion doubles limits from Dec 25 through Jan 3 then restores base limits`(): Unit = runBlocking {
         val service = LLMDailyQuotaService(
             InMemoryQuotaStore(), 120, 80, "Asia/Shanghai",
-            personalWeeklyPercent = 100, guestWindowEnabled = false, configuredPromotionMultiplier = 4,
-            configuredPromotionEndsAt = "2026-10-01T23:59:59+08:00",
+            personalWeeklyPercent = 100, guestWindowEnabled = false,
+            configuredGroupWeeklyLimit = 50,
+            configuredPilotQuotaGroups = "*",
         )
-        val before = Instant.parse("2026-10-01T15:59:59Z")
-        val after = before.plusSeconds(1)
+        val beforeStart = Instant.parse("2026-12-24T15:59:59Z")
+        val start = Instant.parse("2026-12-24T16:00:00Z")
+        val beforeEnd = Instant.parse("2027-01-03T15:59:59Z")
+        val afterEnd = beforeEnd.plusSeconds(1)
         val guest = principal(LLMSource.QQ).copy(hasAccount = false)
-        assertEquals(480, service.effectiveLimit(true, before))
-        assertEquals(320, service.effectiveLimit(false, before))
-        repeat(81) { service.reserve(guest, "promotion-$it", before) }
-        val expired = service.snapshot(guest.qqUid, false, after)
-        assertEquals(LLMQuotaStatus.EXCEEDED, expired.status)
+        assertEquals(120, service.effectiveLimit(true, beforeStart))
+        assertEquals(80, service.effectiveLimit(false, beforeStart))
+        assertEquals(240, service.effectiveLimit(true, start))
+        assertEquals(160, service.effectiveLimit(false, start))
+        assertEquals(100, service.effectiveGroupLimit(946085440L, start))
+        assertEquals(240, service.effectiveLimit(true, beforeEnd))
+        assertEquals(160, service.effectiveLimit(false, beforeEnd))
+        repeat(81) { service.reserve(guest, "promotion-$it", beforeEnd) }
+        val active = service.snapshot(guest.qqUid, false, beforeEnd)
+        assertEquals(LLMQuotaStatus.ACCEPTED, active.status)
+        assertEquals(160, active.view.limit)
+        assertEquals(81, active.view.used)
+        val expired = service.snapshot(guest.qqUid, false, afterEnd)
+        assertEquals(LLMQuotaStatus.ACCEPTED, expired.status)
         assertEquals(80, expired.view.limit)
-        assertEquals(81, expired.view.used)
-        assertEquals(-1, expired.view.remaining)
-        assertEquals(120, service.effectiveLimit(true, after))
+        assertEquals(0, expired.view.used)
+        assertEquals(80, expired.view.remaining)
+        assertEquals(120, service.effectiveLimit(true, afterEnd))
+        assertEquals(50, service.effectiveGroupLimit(946085440L, afterEnd))
     }
 
     @Test

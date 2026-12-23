@@ -148,8 +148,9 @@ open class LLMDailyQuotaService @Autowired constructor(
 	@Value("\${qapi.llm.weekly-limit:240}") configuredDailyLimit: Int,
 	@Value("\${qapi.llm.guest-weekly-limit:160}") configuredGuestDailyLimit: Int = 160,
 	@Value("\${qapi.llm.quota-zone:Asia/Shanghai}") quotaZoneName: String = "Asia/Shanghai",
-	@Value("\${qapi.llm.promotion.multiplier:4}") configuredPromotionMultiplier: Int = 4,
-	@Value("\${qapi.llm.promotion.ends-at:2026-11-01T23:59:59+08:00}") configuredPromotionEndsAt: String = "2026-11-01T23:59:59+08:00",
+	@Value("\${qapi.llm.promotion.multiplier:2}") configuredPromotionMultiplier: Int = 2,
+	@Value("\${qapi.llm.promotion.starts-at:2026-12-25T00:00:00+08:00}") configuredPromotionStartsAt: String = "2026-12-25T00:00:00+08:00",
+	@Value("\${qapi.llm.promotion.ends-at:2027-01-03T23:59:59+08:00}") configuredPromotionEndsAt: String = "2027-01-03T23:59:59+08:00",
 	@Value("\${qapi.llm.group-weekly-limit:500}") configuredGroupWeeklyLimit: Int = 500,
 	@Value("\${qapi.llm.pilot-quota-groups:none}") configuredPilotQuotaGroups: String = System.getenv("LLM_PILOT_QUOTA_GROUP_IDS") ?: "none",
 	@param:Value("\${qapi.llm.personal-weekly-percent:80}") private val personalWeeklyPercent: Int = 80,
@@ -168,23 +169,37 @@ open class LLMDailyQuotaService @Autowired constructor(
 	}
 	private val quotaZone = ZoneId.of(quotaZoneName)
 	private val promotionMultiplier = configuredPromotionMultiplier.coerceAtLeast(1)
+	private val promotionStartsAtInclusive = OffsetDateTime.parse(configuredPromotionStartsAt).toInstant()
 	private val promotionEndsAtExclusive = OffsetDateTime.parse(configuredPromotionEndsAt).toInstant().plusSeconds(1)
+
+	init {
+		require(promotionStartsAtInclusive < promotionEndsAtExclusive) {
+			"qapi.llm.promotion.starts-at must be before ends-at"
+		}
+	}
 
 	constructor(store: LLMQuotaStore, configuredDailyLimit: Int, quotaZoneName: String) :
 			this(store, configuredDailyLimit, 160, quotaZoneName)
+
+	private fun promotionMultiplierAt(now: Instant): Int =
+		if (promotionMultiplier > 1 && !now.isBefore(promotionStartsAtInclusive) && now.isBefore(promotionEndsAtExclusive)) {
+			promotionMultiplier
+		} else {
+			1
+		}
 
 	fun isGroupQuotaEnabled(groupId: Long?): Boolean =
 		groupId != null && groupId > 0 && groupWeeklyLimit > 0 && (pilotGroupsAcceptAll || groupId in pilotGroupIds)
 
 	fun effectiveGroupLimit(groupId: Long?, now: Instant = Instant.now()): Int {
 		if (!isGroupQuotaEnabled(groupId)) return 0
-		val multiplier = if (promotionMultiplier > 1 && now.isBefore(promotionEndsAtExclusive)) promotionMultiplier else 1
+		val multiplier = promotionMultiplierAt(now)
 		return (groupWeeklyLimit.toLong() * multiplier).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
 	}
 
 	fun effectiveLimit(hasAccount: Boolean, now: Instant = Instant.now()): Int {
 		val baseLimit = if (hasAccount) weeklyLimit else guestWeeklyLimit
-		val multiplier = if (promotionMultiplier > 1 && now.isBefore(promotionEndsAtExclusive)) promotionMultiplier else 1
+		val multiplier = promotionMultiplierAt(now)
 		return percentageUnits((baseLimit.toLong() * multiplier).coerceAtMost(Int.MAX_VALUE.toLong()), personalWeeklyPercent)
 	}
 

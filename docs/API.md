@@ -352,6 +352,8 @@ Web、QQ Bot 和 Minecraft 在认证后归一到同一个 QQ UID，共享 Weekly
 
 计量适用于本人的对话和生图，包括由群共享池或 Paid Credits 支付的部分。已受理对话按真实用量完成结算；超出本窗口后暂停新请求。周额度的响应头仍为周值；429 的 `Retry-After` 对应实际拒绝原因。部署与回滚顺序见 [AI 配额配置](AI_BILLING.md)。
 
+圣诞限时活动由 `qapi.llm.promotion.multiplier`、`qapi.llm.promotion.starts-at` 和带偏移的 `qapi.llm.promotion.ends-at` 控制，默认于 2026-12-25 00:00:00 开始，并持续到 2027-01-03 23:59:59（UTC+8，起止均含）。活动期间注册用户每周 384 Units、访客每周 256 Units，启用的试点群组共享额度上限也同步翻倍；到期后自动恢复常规上限，不重置已用额度。活动只提高免费额度，不改变 Paid Credits 或实际用量扣费。数据库表自动按需创建，旧 Redis 每日计数不迁移为 Paid Credits。模型缺失计价返回 503 `pricing_unavailable`，数据库扣额失败返回 503 `quota_unavailable`。
+
 爱发电：
 
 - `POST /qo/asking/v1/credits/purchase`：Bearer 登录令牌，body `{"amount":5}`、`10` 或 `20`。分别获得 350、800、1800 Credits。服务端创建购买意向，返回 `purchase_intent`、`checkout_url`、`credits`。
