@@ -36,13 +36,28 @@ class WorldObservationTest {
             val result = async { tool.execute(args, context) }
             val query = assertNotNull(withTimeout(1500) { waiting.await() })
             assertEquals("Steve", query.name)
+            assertEquals("scene", query.scope)
             val scene = JsonObject().apply { addProperty("main_hand", "STONE") }
             assertFalse(world.complete(5 - slot, query.id, scene))
             assertTrue(world.complete(slot, query.id, scene))
             assertEquals(scene, JsonParser.parseString(result.await()).asJsonObject["scene"])
             assertFalse(world.complete(slot, query.id, scene))
         }
+        val privateChat = LLMToolContext(null, "42", "Steve", source = "qq")
+        args.addProperty("scope", "inventory")
+        for (reply in listOf("""{"inventory":{"STONE":67}}""", """{"x":999}""")) {
+            val result = async { tool.execute(args, privateChat) }
+            val query = assertNotNull(withTimeout(1500) { world.poll(4) })
+            assertEquals("inventory", query.scope)
+            assertTrue(world.complete(4, query.id, JsonParser.parseString(reply).asJsonObject))
+            val output = result.await()
+            assertContains(output, if (reply.contains("STONE")) "67" else "unavailable")
+            assertFalse(output.contains("999"))
+        }
+        args.addProperty("scope", "unknown")
+        assertContains(tool.execute(args, privateChat), "invalid_scope")
         assertContains(tool.execute(args, LLMToolContext(123, "42", "Steve", source = "qq")), "private_only")
+        args.remove("scope")
         assertContains(tool.execute(args, LLMToolContext(null, "77", "Steve", source = "web")), "account_required")
     }
 

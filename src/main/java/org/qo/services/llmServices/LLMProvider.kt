@@ -60,7 +60,9 @@ data class LLMDecisionConfig(
 	val model: String,
 	val apiToken: String,
 	val timeoutMillis: Long,
-)
+) {
+	internal val routes = AutoRouteCache()
+}
 
 data class LLMProviderDefinition(
 	val name: String,

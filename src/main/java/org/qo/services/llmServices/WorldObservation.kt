@@ -18,7 +18,7 @@ import java.util.UUID
 
 @Service
 class WorldObservation {
-    data class Query(val id: String, val name: String)
+    data class Query(val id: String, val name: String, val scope: String)
     private class Pending(val server: Int, val query: Query) {
         val result = CompletableDeferred<JsonObject?>()
         var claimed = false
@@ -27,8 +27,8 @@ class WorldObservation {
     private val pending = linkedMapOf<String, Pending>()
     private val revision = MutableStateFlow(0L)
 
-    suspend fun observe(server: Int, name: String): JsonObject? {
-        val query = Query(UUID.randomUUID().toString(), name)
+    suspend fun observe(server: Int, name: String, scope: String = "scene"): JsonObject? {
+        val query = Query(UUID.randomUUID().toString(), name, scope)
         val request = Pending(server, query)
         synchronized(pending) {
             if (pending.size >= 64 || pending.values.any { it.query.name == name }) return null
@@ -57,7 +57,10 @@ class WorldObservation {
 
     fun complete(server: Int, id: String, scene: JsonObject?): Boolean {
         val request = synchronized(pending) { pending[id]?.takeIf { it.claimed && it.server == server } } ?: return false
-        return request.result.complete(scene)
+        // Legacy plugins ignore scope and return the regular scene. Never pass it as inventory.
+        val inventory = scene?.get("inventory")
+        val matches = if (request.query.scope == "inventory") inventory?.isJsonObject == true else inventory == null
+        return request.result.complete(scene.takeIf { matches })
     }
 }
 

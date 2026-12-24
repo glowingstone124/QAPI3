@@ -111,7 +111,7 @@ class LLMDispatchTest {
 
 		Fixture(completion("Routed answer"), HttpStatusCode.OK).use { fixture ->
 			fixture.configure(LLMProvider.fromConfig(configFile))
-			val result = fixture.service.dispatchCompleteChat(body, "token", "auto", "auto-route-1")
+			val result = fixture.service.dispatchCompleteChat(body, "token", "auto", "auto-route-1", "conv-1")
 
 			assertEquals(200, result.status)
 			assertEquals("thinking", JsonParser.parseString(result.body).asJsonObject.get("model").asString)
@@ -126,6 +126,12 @@ class LLMDispatchTest {
 			)
 			assertEquals(java.math.BigDecimal("0.0003"), fixture.store.settlements.single().actualCostCny)
 			assertEquals(1, fixture.store.settlements.single().chargedUnits)
+
+			val retry = fixture.service.dispatchCompleteChat(body.replace("hello", "new question"), "token", "auto", "auto-route-2", "conv-1")
+			assertEquals(200, retry.status)
+			assertEquals(1, fixture.decisionRequests)
+			assertEquals(2, fixture.requests)
+			assertEquals(2, fixture.store.settlements.size)
 		}
 	}
 

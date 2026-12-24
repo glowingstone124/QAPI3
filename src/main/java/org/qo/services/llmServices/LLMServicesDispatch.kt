@@ -13,9 +13,9 @@ internal suspend fun LLMServices.dispatchCompleteChat(
 ): LLMNonStreamResult {
 	val principal = authenticateWeb(token) ?: return LLMNonStreamResult(401, errorJson("invalid_token", "权限验证失败"))
 	val providerConfig = providers.current()
-	val selectedMode = resolveWebWorkingMode(body, model, providerConfig)
-		?: return LLMNonStreamResult(400, errorJson("model_not_available", "请求的模型不可用"))
 	val resolvedConvId = conversationId ?: extractConversationId(body)
+	val selectedMode = resolveWebWorkingMode(body, model, providerConfig, principal.qqUid, resolvedConvId)
+		?: return LLMNonStreamResult(400, errorJson("model_not_available", "请求的模型不可用"))
 	val requester = principal.toRequester(conversationId = resolvedConvId, model = selectedMode)
 	val provider = providerConfig.forMode(selectedMode)
 	return completeAuthenticatedChat(body, principal, requester, selectedMode, provider, "chat", clientRequestId)
@@ -31,9 +31,9 @@ internal suspend fun LLMServices.dispatchStreamChat(
 	val principal = authenticateWeb(token)
 		?: return LLMStreamResult(401, flowOfText(errorJson("invalid_token", "权限验证失败")))
 	val providerConfig = providers.current()
-	val selectedMode = resolveWebWorkingMode(body, model, providerConfig)
-		?: return LLMStreamResult(400, flowOfText(errorJson("model_not_available", "请求的模型不可用")))
 	val resolvedConvId = conversationId ?: extractConversationId(body)
+	val selectedMode = resolveWebWorkingMode(body, model, providerConfig, principal.qqUid, resolvedConvId)
+		?: return LLMStreamResult(400, flowOfText(errorJson("model_not_available", "请求的模型不可用")))
 	val requester = principal.toRequester(conversationId = resolvedConvId, model = selectedMode)
 	val provider = providerConfig.forMode(selectedMode)
 	if (provider.apiToken.isBlank() && provider.fallbackProviders.isEmpty()) {
@@ -94,10 +94,12 @@ private suspend fun LLMServices.resolveWebWorkingMode(
 	body: String,
 	requestedModel: String,
 	providerConfig: LLMProvider,
+	uid: Long,
+	conversationId: String?,
 ): String? {
 	val normalized = requestedModel.trim().lowercase()
 	return when (normalized) {
-		"auto" -> chooseWorkingMode(body, providerConfig)
+		"auto" -> chooseWorkingMode(client, providerConfig.decision, body, uid, conversationId)
 		else -> modelPresetFromRequest(normalized)
 	}
 }

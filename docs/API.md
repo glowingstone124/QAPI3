@@ -336,7 +336,7 @@ IP 添加/删除常见返回码：`0` 成功，`1` 令牌无效，`2` 超出数�
 
 Web、QQ Bot 和 Minecraft 在认证后归一到同一个 QQ UID，共享 Weekly Units 与永久 Paid Credits。按默认个人额度比例 80%，QQ 访客每周 128 Units、最多 5 个并发请求；正式 QO 账户每周 192 Units、最多 10 个并发请求。注册提升同一身份的上限，保留本周已用额度。每周一北京时间 00:00 切换周账本，无定时扫描、不累积。
 
-- Kotshi 普通聊天默认发送 `model: "auto"`，由 Decisions API 根据当前请求和对话上下文选择 `fast` 或 `thinking`。Builder 可以显式选择 `fast` 或 `thinking`。body 的 `model` 字段生效，query 参数仍可覆盖 body。provider、model_id、推理策略与计价均由服务端配置。
+- Kotshi 普通聊天默认发送 `model: "auto"`，由 QAPI3 根据当前请求和对话上下文选择 `fast` 或 `thinking`。Builder 可以显式选择 `fast` 或 `thinking`。body 的 `model` 字段生效，query 参数仍可覆盖 body。provider、model_id、推理策略与计价均由服务端配置。
 - 模型按各自的 `reasoning.defaultEffort` 与 `reasoning.maxEffort` 控制推理强度。网页入口可请求推理强度；Fast 默认关闭推理，Thinking 默认 medium 且最高为 high。QQ Bot 始终由服务端强制关闭推理。
 - `GET /qo/asking/v1/quota` 返回 `limit`、`used`、`remaining`、Unix 秒 `reset_at`、`paid_credits`、`period: weekly`。
 - `X-Request-ID` 在同一 QQ 身份的所有入口之间防重复，即使跨周也不能重用。
@@ -384,7 +384,7 @@ Web、QQ Bot 和 Minecraft 在认证后归一到同一个 QQ UID，共享 Weekly
 
 模型别名：
 
-- `auto`（Web/Kotshi 普通聊天）：由 Decisions API 选择 `fast` 或 `thinking`。未配置 Decisions API、请求失败或答案无效时回退到 `fast`。Bot 入口只接受显式档位。
+- `auto`（Web/Kotshi 普通聊天）：按用户和 `conversation_id` 复用首次成功的 Decisions API 档位。只发送最近一条用户消息的文本（最多 512 个 Unicode 码点，超长时保留开头 320 和结尾 191，中间加省略号），图片和结构化附件仅发送类型标记。后续轮次即使切换话题也沿用该档位，不按关键词判断。无会话 ID 时仅复用 10 分钟内完全相同的请求体。并发共享决策，单进程最多保留 4096 条，淘汰、重启或配置重载后重新判断。主模型上下文和额度结算不变。未配置 Decisions API、请求失败或答案无效时回退到 `fast`。Bot 入口只接受显式档位。
 - `fast`
 - `thinking`
 
@@ -442,9 +442,9 @@ Minecraft 请求遵循 Fast / Thinking 档位策略，显式 high/max 参数可�
 
 仅标准 `SERVER` 节点 1、4 使用 `Authorization` 节点令牌。QAPI 在内存中按请求 ID 和节点匹配，轮询和工具调用需到达同一进程。先更新 QAPI，再重启插件宿主。
 
-- `POST /qo/asking/v1/world/poll` 发送 `{}`，最多等待 20 秒，返回 `{"id":"…","name":"Steve"}` 或空响应体。
+- `POST /qo/asking/v1/world/poll` 发送 `{}`，最多等待 20 秒，返回 `{"id":"…","name":"Steve","scope":"scene"}` 或空响应体。
 - `POST /qo/asking/v1/world/results` 发送 `{"id":"…","scene":{"food":18}}`。玩家不在线或不可查询时省略 `scene`。超时、重复或错服返回 404。
-- `observe_my_world` 无参数，按登录 UID 查本人主账号。QQ 私聊、Kotshi 普通对话、游戏内可调用。QQ 群禁用。等待上限 5 秒，最多 64 个并发请求，同一玩家最多一个。结果反映执行时的状态，未加载区块附近可能省略目标和生物。现场不进入服况广播，生成的回复仍按私聊历史规则保存。
+- `observe_my_world` 可选 `scope`，默认 `scene`，含准星目标方块状态、光照与受电强度。`inventory` 只返回采集时间和按材料名汇总的主背包及快捷栏数量（如 `scene.inventory.STONE`），不含副手、装备、自定义名、物品元数据或容器内部。旧插件返回的普通现场不能用于背包查询。工具按登录 UID 查本人主账号。QQ 私聊、Kotshi 普通对话、游戏内可调用。QQ 群禁用。等待上限 5 秒，最多 64 个并发请求，同一玩家最多一个。结果反映执行时的状态，未加载区块附近可能省略目标和生物。现场不进入服况广播，生成的回复仍按私聊历史规则保存。
 
 ### 历史消息归档
 

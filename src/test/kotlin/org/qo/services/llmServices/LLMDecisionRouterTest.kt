@@ -10,7 +10,7 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.content.TextContent
 import io.ktor.http.headersOf
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.*
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -63,7 +63,7 @@ class LLMDecisionRouterTest {
 	}
 
 	@Test
-	fun `decision input carries chat history and converts image parts`() {
+	fun `decision sees only latest user text and attachment markers`() {
 		val input = decisionInputFromChatRequest(
 			"""
 				{
@@ -79,13 +79,11 @@ class LLMDecisionRouterTest {
 			""".trimIndent(),
 		)
 
-		assertEquals(3, input!!.size())
-		assertEquals("assistant", input[1].asJsonObject.get("role").asString)
-		assertEquals("It looks like a chart.", input[1].asJsonObject.get("content").asString)
-		val image = input[2].asJsonObject.get("content").asJsonArray[1].asJsonObject
-		assertEquals("input_image", image.get("type").asString)
-		assertEquals("data:image/png;base64,AAAA", image.get("image_url").asString)
-		assertEquals("high", image.get("detail").asString)
+		assertEquals("Please inspect the trend\n[image]", input!!.single().asJsonObject["content"].asString)
+		val longText = "start" + "🌿".repeat(800) + "end"
+		val body = """{"messages":[{"role":"user","content":"$longText"}]}"""
+		val excerpt = decisionInputFromChatRequest(body)!!.single().asJsonObject["content"].asString
+		assertEquals("start" + "🌿".repeat(315) + "…" + "🌿".repeat(188) + "end", excerpt)
 	}
 
 	@Test
@@ -139,5 +137,62 @@ class LLMDecisionRouterTest {
 			)
 		}
 		assertEquals(0, requests)
+	}
+
+	@Test
+	fun `auto makes one decision per conversation regardless of wording`() = runBlocking {
+		val config = LLMDecisionConfig("https://router.example/decisions", "router", "test", 1000)
+		val engine = MockEngine {
+			respond("""{"answers":[{"name":"route","type":"choice","choice":"thinking"}]}""")
+		}
+		HttpClient(engine) { install(HttpTimeout) }.use { client ->
+			fun message(text: String) = """{"messages":[{"role":"user","content":"$text"}]}"""
+			suspend fun route(body: String) = chooseWorkingMode(client, config, body, 42, "a")
+			for (text in listOf("你好！", "Hello", "现在几点？", "我在看什么", "我背包里有什么")) {
+				assertEquals("thinking", route(message(text)))
+			}
+			assertEquals(1, engine.requestHistory.size)
+			val question = message("比较这两种方案")
+			val next = question.dropLast(2) + """,{"role":"assistant","content":"A"},{"role":"user","content":"继续"}]}"""
+			assertEquals("thinking", route(question))
+			assertEquals("thinking", route(question))
+			assertEquals("thinking", route(next))
+			assertEquals("thinking", route(next.replace("继续", "继续，分析边界条件")))
+			val image = message("你好").replace("\"你好\"", """[{"type":"text","text":"你好"},{"type":"image_url","image_url":"https://example.org/test.png"}]""")
+			assertEquals("thinking", route(image))
+			assertEquals(1, engine.requestHistory.size)
+			chooseWorkingMode(client, config, question, 43, "a")
+			chooseWorkingMode(client, config, question, 42, "b")
+			chooseWorkingMode(client, config.copy(model = "other"), question, 42, "a")
+			assertEquals(4, engine.requestHistory.size)
+		}
+	}
+
+	@Test
+	fun `concurrent decisions share work and expiry and failure allow retries`(): Unit = runBlocking {
+		var now = 0L
+		val cache = AutoRouteCache { now }
+		val input = chatRequest
+		val gate = CompletableDeferred<Unit>()
+		var calls = 0
+		val requests = List(12) {
+			async(start = CoroutineStart.UNDISPATCHED) {
+				cache.resolve(1, "same", "turn $it") {
+					calls++
+					gate.await()
+					"thinking"
+				}
+			}
+		}
+		gate.complete(Unit)
+		assertEquals(List(12) { "thinking" }, requests.awaitAll())
+		assertEquals(1, calls)
+		assertEquals("thinking", cache.resolve(1, null, input) { "thinking" })
+		assertEquals("thinking", cache.resolve(1, null, input) { error("duplicate") })
+		assertEquals("fast", cache.resolve(1, null, "different") { "fast" })
+		now = 600_000_000_000L
+		assertEquals("thinking", cache.resolve(1, "same", "new question") { error("same conversation") })
+		assertEquals("fast", cache.resolve(1, null, input) { null })
+		assertEquals("thinking", cache.resolve(1, null, input) { "thinking" })
 	}
 }
