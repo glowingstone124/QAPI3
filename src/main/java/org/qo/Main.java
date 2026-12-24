@@ -50,7 +50,13 @@ public class Main {
         }
         Funcs.ShowDic();
         Logger.log("API Started.", INFO);
-        SpringApplication.run(ApiApplication.class, args);
+        try {
+            SpringApplication.run(ApiApplication.class, args);
+        } catch (Throwable error) {
+            // Non-daemon client threads can keep the JVM alive after a failed context refresh.
+            error.printStackTrace(System.err);
+            System.exit(1);
+        }
         Logger.startLogWriter("log.log", 3000);
     }
 
