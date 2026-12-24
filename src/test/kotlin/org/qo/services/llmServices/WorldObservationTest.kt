@@ -14,6 +14,9 @@ import org.qo.services.llmServices.tools.GetServerStatusTool
 import org.qo.db.repository.UserDbRepository
 import org.qo.services.gameStatusService.Status
 import org.qo.services.llmServices.tools.ObserveMyWorldTool
+import org.qo.services.llmServices.tools.MyConditionTool
+import org.qo.services.llmServices.tools.MyEquipmentTool
+import org.qo.services.llmServices.tools.MyTargetMobTool
 import org.springframework.http.MediaType
 import org.springframework.test.web.reactive.server.WebTestClient
 import java.util.concurrent.ConcurrentHashMap
@@ -59,6 +62,39 @@ class WorldObservationTest {
         assertContains(tool.execute(args, LLMToolContext(123, "42", "Steve", source = "qq")), "private_only")
         args.remove("scope")
         assertContains(tool.execute(args, LLMToolContext(null, "77", "Steve", source = "web")), "account_required")
+    }
+
+    @Test fun `private tools pin the player and scope and reject unrelated replies`(): Unit = runBlocking {
+        val users = Mockito.mock(UserDbRepository::class.java)
+        Mockito.`when`(users.readAsync(42L)).thenReturn(Mapping.Users("Steve", 42L))
+        val status = Mockito.mock(Status::class.java)
+        val snapshot = JsonParser.parseString("""{"players":[{"name":"Steve"}]}""").asJsonObject
+        Mockito.`when`(status.statusMap).thenReturn(ConcurrentHashMap(mapOf(4 to snapshot)))
+        val world = WorldObservation()
+        val observations = ObserveMyWorldTool(users, status, world)
+        val tools = mapOf(MyEquipmentTool(observations) to "equipment", MyConditionTool(observations) to "condition",
+            MyTargetMobTool(observations) to "target_mob")
+        val args = JsonParser.parseString("""{"name":"Alex","scope":"inventory"}""").asJsonObject
+        for ((tool, scope) in tools) {
+            assertContains(tool.execute(args, LLMToolContext(123, "42", "Alex", source = "qq")), "private_only")
+            for (source in listOf("minecraft", "qq", "web")) {
+                val slot = if (source == "minecraft") 1 else 4
+                val context = LLMToolContext(null, "42", "Alex", source = source, minecraftServerId = 1)
+                val output = async { tool.execute(args, context) }
+                val query = assertNotNull(withTimeout(1500) { world.poll(slot) })
+                assertEquals("Steve", query.name)
+                assertEquals(scope, query.scope)
+                val reply = JsonParser.parseString("""{"x":123,"$scope":{},"captured_at_ms":42}""").asJsonObject
+                assertTrue(world.complete(slot, query.id, reply))
+                val result = JsonParser.parseString(output.await()).asJsonObject
+                assertEquals(tool.id, result["tool"].asString)
+                assertEquals(setOf(scope, "captured_at_ms"), result.getAsJsonObject("scene").keySet())
+            }
+            val pending = async { world.observe(1, "Steve", scope) }
+            val query = assertNotNull(withTimeout(1500) { world.poll(1) })
+            assertTrue(world.complete(1, query.id, JsonObject().apply { addProperty("x", 123) }))
+            assertNull(pending.await())
+        }
     }
 
     @Test fun `status tool keeps player positions out of the model without modifying public status`(): Unit = runBlocking {

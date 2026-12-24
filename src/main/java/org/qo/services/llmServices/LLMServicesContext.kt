@@ -244,8 +244,8 @@ internal suspend fun LLMServices.enrichMessages(
 internal fun LLMServices.requesterSpecificRules(requester: LLMServices.LLMRequester): String? = when {
 	requester.uid in ultraBriefQqUids ->
 		"当前用户需要只用一句自然的话回答。"
-	requester.source == LLMSource.QQ.value && requester.groupId == null ->
-		"QQ 私聊仅可通过 observe_my_world 查询本人在线现场。不得提及、检索、推断或泄露其他 QO 内部资料、规则、账号、状态、指令或群聊历史。"
+	requester.source in setOf(LLMSource.QQ.value, LLMSource.WEB.value) && requester.groupId == null ->
+		"私聊仅可通过 observe_my_world、get_my_equipment、get_my_condition、inspect_my_target_mob 查询本人在线现场。不得提及、检索、推断或泄露其他 QO 内部资料、规则、账号、状态、指令或群聊历史。"
 	requester.source != LLMSource.MINECRAFT.value && qoGroupId != null && requester.groupId != qoGroupId ->
 		"本条消息不来自 QO 唯一官方群。不要提及、检索、推断或泄露 QO 服务器的内部资料、规则、账号、状态、指令或群聊历史；普通知识和日常聊天仍可正常回答。"
 	else -> null

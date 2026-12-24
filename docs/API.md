@@ -445,6 +445,10 @@ Minecraft 请求遵循 Fast / Thinking 档位策略，显式 high/max 参数可�
 - `POST /qo/asking/v1/world/poll` 发送 `{}`，最多等待 20 秒，返回 `{"id":"…","name":"Steve","scope":"scene"}` 或空响应体。
 - `POST /qo/asking/v1/world/results` 发送 `{"id":"…","scene":{"food":18}}`。玩家不在线或不可查询时省略 `scene`。超时、重复或错服返回 404。
 - `observe_my_world` 可选 `scope`，默认 `scene`，含准星目标方块状态、光照与受电强度。`inventory` 只返回采集时间和按材料名汇总的主背包及快捷栏数量（如 `scene.inventory.STONE`），不含副手、装备、自定义名、物品元数据或容器内部。旧插件返回的普通现场不能用于背包查询。工具按登录 UID 查本人主账号。QQ 私聊、Kotshi 普通对话、游戏内可调用。QQ 群禁用。等待上限 5 秒，最多 64 个并发请求，同一玩家最多一个。结果反映执行时的状态，未加载区块附近可能省略目标和生物。现场不进入服况广播，生成的回复仍按私聊历史规则保存。
+- 下列三个无参数工具沿用上述私聊权限和在线检查。由 QAPI3 固定 poll 的 `scope`，插件返回 `scene.captured_at_ms` 和 `scene[scope]`，不返回坐标、物品自定义名、容器内容或玩家身份。旧版插件不支持时返回不可用。
+  - `get_my_equipment` 对应 `equipment`，按主副手和护甲槽位返回物品类型、附魔等级及适用的耐久信息，空槽省略。
+  - `get_my_condition` 对应 `condition`，含生命、吸收生命、饥饿、饱和度、氧气、着火时间、经验等级和效果。时间单位为游戏刻，效果持续时间 -1 表示无限。
+  - `inspect_my_target_mob` 对应 `target_mob`，含准星六格内可见非玩家生物的类型、生命和距离。无可查目标时 `found=false`。
 
 ### 历史消息归档
 
@@ -499,6 +503,9 @@ Body：
 Responses 路径的非流式与 SSE 请求均可调用：
 
 - `observe_my_world`
+- `get_my_equipment`
+- `get_my_condition`
+- `inspect_my_target_mob`
 - `get_server_status` 仅返回概览及在线名称，移除玩家坐标和血量。
 - `get_current_date`：查询当前日期和时间，可选传入 IANA 时区，默认使用 `Asia/Shanghai`。
 - `get_player_rankings`

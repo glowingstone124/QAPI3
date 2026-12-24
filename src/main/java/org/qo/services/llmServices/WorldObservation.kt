@@ -24,6 +24,7 @@ class WorldObservation {
         var claimed = false
     }
 
+    private val detailScopes = setOf("inventory", "condition", "equipment", "target_mob")
     private val pending = linkedMapOf<String, Pending>()
     private val revision = MutableStateFlow(0L)
 
@@ -57,10 +58,20 @@ class WorldObservation {
 
     fun complete(server: Int, id: String, scene: JsonObject?): Boolean {
         val request = synchronized(pending) { pending[id]?.takeIf { it.claimed && it.server == server } } ?: return false
-        // Legacy plugins ignore scope and return the regular scene. Never pass it as inventory.
-        val inventory = scene?.get("inventory")
-        val matches = if (request.query.scope == "inventory") inventory?.isJsonObject == true else inventory == null
-        return request.result.complete(scene.takeIf { matches })
+        // A previous plugin may return a regular scene even for an unknown scope.
+        val scope = request.query.scope
+        val filtered = when {
+            scene == null -> null
+            scope == "scene" -> scene.takeUnless { it.keySet().any { key -> key in detailScopes } }
+            scope in detailScopes && scene[scope]?.isJsonObject == true -> JsonObject().apply {
+                add(scope, scene[scope])
+                scene["captured_at_ms"]?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.let {
+                    add("captured_at_ms", it)
+                }
+            }
+            else -> null
+        }
+        return request.result.complete(filtered)
     }
 }
 
