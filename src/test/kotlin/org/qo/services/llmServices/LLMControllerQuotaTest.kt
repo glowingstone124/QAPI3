@@ -96,6 +96,31 @@ class LLMControllerQuotaTest {
     }
 
     @Test
+    fun `stream endpoint allows apex qoriginal web origin`(): Unit = runBlocking {
+        val quota = LLMQuotaView(50, 10, 40, 1_800_000_000L)
+        Mockito.`when`(llmServices.modelPresetFromRequest("fast")).thenReturn("fast")
+        Mockito.`when`(
+            llmServices.streamChat(anyString(), eq("login-token"), eq("fast"), Mockito.isNull(), Mockito.isNull()),
+        ).thenReturn(
+            LLMStreamResult(
+                200,
+                flowOf("""{"id":"1","choices":[{"delta":{"content":"Hi"}}]}"""),
+                quota,
+            ),
+        )
+
+        webTestClient.post()
+            .uri("/qo/asking/v1/chat/completions?model=fast")
+            .header("Authorization", "Bearer login-token")
+            .header("Origin", "https://qoriginal.vip")
+            .contentType(MediaType.APPLICATION_JSON)
+            .bodyValue("""{"stream":true,"messages":[{"role":"user","content":"hello"}]}""")
+            .exchange()
+            .expectStatus().isOk
+            .expectHeader().contentTypeCompatibleWith(MediaType.TEXT_EVENT_STREAM)
+    }
+
+    @Test
     fun `quota endpoint exposes shared account usage`(): Unit = runBlocking {
         val quota = LLMQuotaView(50, 17, 33, 1_800_000_000L)
         Mockito.`when`(llmServices.quotaStatus("login-token")).thenReturn(

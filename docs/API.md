@@ -400,7 +400,7 @@ Web、QQ Bot 和 Minecraft 在认证后归一到同一个 QQ UID，共享 Weekly
 
 `enable-markdown` 为可选布尔值，缺省或 `false` 时保持现有纯文本输出规则；设置为 `true` 时允许模型使用标准 Markdown。该字段只控制输出提示，不会透传给上游 provider。
 
-Web 流式请求会校验 `Origin`，允许来源由 `qapi.llm.web-allowed-origin-patterns` 配置；默认允许 `https://*.qoriginal.vip` 和本地开发端口。SSE 响应包含 `X-Accel-Buffering: no` 与 `Cache-Control: no-cache, no-transform`，部署反向代理时必须保持流式转发且不得缓冲。
+Web 流式请求会校验 `Origin`，允许来源由 `qapi.llm.web-allowed-origin-patterns` 配置；默认允许 `https://qoriginal.vip`、`https://*.qoriginal.vip` 和本地开发端口。SSE 响应包含 `X-Accel-Buffering: no` 与 `Cache-Control: no-cache, no-transform`，部署反向代理时必须保持流式转发且不得缓冲。
 
 ### Builder 客户端原生工具
 

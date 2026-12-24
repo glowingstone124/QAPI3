@@ -30,7 +30,7 @@ class LLMController(
 	private val kotshiConversationService: KotshiConversationService? = null,
 	private val tokenStatisticsService: LLMTokenStatisticsService? = null,
 	private val kotshiPrivacyService: KotshiPrivacyService? = null,
-	@Value("\${qapi.llm.web-allowed-origin-patterns:https://*.qoriginal.vip,http://localhost:*,http://127.0.0.1:*}")
+	@Value("\${qapi.llm.web-allowed-origin-patterns:https://qoriginal.vip,https://*.qoriginal.vip,http://localhost:*,http://127.0.0.1:*}")
 	allowedWebOriginPatterns: String,
 ) {
 	private val gson = com.google.gson.GsonBuilder()

@@ -177,7 +177,7 @@ Related environment variables:
 - `LLM_BLOCKED_QQ_UIDS`: comma- or space-separated QQ uids denied before any LLM request. If omitted, no user is blocked by this rule.
 - `LLM_ULTRA_BRIEF_QQ_UIDS`: comma- or space-separated QQ uids that receive one-sentence replies unless safety or factual clarification requires more.
 - `LLM_STRIP_EMOJI`: set to `true` to remove emoji from upstream answers during output sanitization. Tool-call markup and emoticons are always removed.
-- `qapi.llm.web-allowed-origin-patterns`: comma-separated origin patterns allowed to request Web SSE chat. Defaults to `https://*.qoriginal.vip,http://localhost:*,http://127.0.0.1:*`; untrusted or missing origins are rejected for `stream=true` requests.
+- `qapi.llm.web-allowed-origin-patterns`: comma-separated origin patterns allowed to request Web SSE chat. Defaults to `https://qoriginal.vip,https://*.qoriginal.vip,http://localhost:*,http://127.0.0.1:*`; untrusted or missing origins are rejected for `stream=true` requests.
 - `qapi.cors.allowed-origins`: comma-separated CORS origins. The default explicitly includes `https://ai.qoriginal.vip` and `https://orin.qoriginal.vip` and retains the existing wildcard for compatibility. Set `QAPI_CORS_ALLOWED_ORIGINS` in production to replace the default with an exact origin list.
 - `LLM_GROUP_SUMMARY_ENABLED`: allow reading saved legacy group summaries for questions about earlier discussions, default `true`.
 - `LLM_GROUP_SUMMARY_DIR`: directory for legacy group summaries and the optional profile job's archive cursor, default `data/llm/summaries`.
