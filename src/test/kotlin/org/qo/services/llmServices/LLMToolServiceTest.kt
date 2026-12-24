@@ -13,6 +13,7 @@ class LLMToolServiceTest {
 	private val toolIds = listOf(
 		"get_server_status",
 		"get_qo_player_profile",
+		"observe_my_world",
 		"get_current_date",
 		"get_player_rankings",
 		"query_metro_lines",

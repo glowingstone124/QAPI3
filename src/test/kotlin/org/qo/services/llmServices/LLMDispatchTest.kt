@@ -53,8 +53,7 @@ class LLMDispatchTest {
 				assertEquals(10L, fixture.store.settlements.single().inputTokens)
 				assertEquals(5L, fixture.store.settlements.single().outputTokens)
 				assertEquals(0, fixture.store.refunds)
-				val minecraftGroup = fixture.service.minecraftGroupId(1)
-				val key = if (source == LLMSource.MINECRAFT && minecraftGroup != null) "qq:$minecraftGroup:42" else "${source.value}:42"
+				val key = "${source.value}:42"
 				assertEquals(key, fixture.history().single()[0])
 				assertEquals("answer", fixture.history().single()[2])
 			}

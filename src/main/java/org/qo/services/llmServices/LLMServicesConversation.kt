@@ -219,6 +219,7 @@ internal fun LLMServices.toolProgress(name: String): Pair<String, String> {
 		"search_memory" -> "query" to "正在查询相关记忆…"
 		"get_qo_player_profile" -> "query" to "正在查询玩家资料…"
 		"get_current_date" -> "query" to "正在查询当前日期…"
+		"observe_my_world" -> "query" to "正在查看你的游戏现场…"
 		"get_server_status" -> "query" to "正在查询服务器状态…"
 		"get_player_rankings" -> "query" to "正在查询排行榜…"
 		"query_metro_lines" -> "query" to "正在查询线路信息…"

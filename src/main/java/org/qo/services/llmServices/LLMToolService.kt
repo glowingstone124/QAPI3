@@ -30,6 +30,7 @@ class LLMToolService(
 		val order = listOf(
 			"get_server_status",
 			"get_qo_player_profile",
+			"observe_my_world",
 			"get_current_date",
 			"get_player_rankings",
 			"query_metro_lines",
@@ -162,4 +163,5 @@ data class LLMToolContext(
 	val conversationKey: String? = null,
 	val provider: String? = null,
 	val model: String? = null,
+	val minecraftServerId: Int? = null,
 )

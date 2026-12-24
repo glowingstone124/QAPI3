@@ -368,6 +368,7 @@ class LLMServices(
 	internal data class MinecraftRelated(
 		val coord: String,
 		val hp: String,
+		val serverId: Int? = null,
 	)
 
 	internal data class NormalizedRequest(
@@ -408,7 +409,7 @@ class LLMServices(
 			}
 
 		fun toolContext(currentMessage: String? = null): LLMToolContext =
-			LLMToolContext(groupId, uid.toString(), name, currentMessage, messageId, source, conversationKey(), activeProvider, activeModel)
+			LLMToolContext(groupId, uid.toString(), name, currentMessage, messageId, source, conversationKey(), activeProvider, activeModel, minecraftRelated?.serverId)
 	}
 
 	internal data class ToolCall(val id: String, val name: String, val arguments: String?)

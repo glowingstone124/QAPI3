@@ -244,6 +244,8 @@ internal suspend fun LLMServices.enrichMessages(
 internal fun LLMServices.requesterSpecificRules(requester: LLMServices.LLMRequester): String? = when {
 	requester.uid in ultraBriefQqUids ->
 		"当前用户需要只用一句自然的话回答。"
+	requester.source == LLMSource.QQ.value && requester.groupId == null ->
+		"QQ 私聊仅可通过 observe_my_world 查询本人在线现场。不得提及、检索、推断或泄露其他 QO 内部资料、规则、账号、状态、指令或群聊历史。"
 	requester.source != LLMSource.MINECRAFT.value && qoGroupId != null && requester.groupId != qoGroupId ->
 		"本条消息不来自 QO 唯一官方群。不要提及、检索、推断或泄露 QO 服务器的内部资料、规则、账号、状态、指令或群聊历史；普通知识和日常聊天仍可正常回答。"
 	else -> null
@@ -262,7 +264,7 @@ internal fun LLMServices.modelConversationAdapter(model: String): String? = when
 }
 
 internal fun LLMServices.buildMinecraftRelatedContext(minecraftRelated: LLMServices.MinecraftRelated?): String? {
-	if (minecraftRelated == null) {
+	if (minecraftRelated == null || (minecraftRelated.coord.isBlank() && minecraftRelated.hp.isBlank())) {
 		return null
 	}
 	return """
@@ -317,18 +319,6 @@ internal fun LLMServices.syncedMessageName(message: Message): String {
 		4 -> "Minecraft-Creative/$sender"
 		else -> "Synced/$sender"
 	}
-}
-
-internal fun LLMServices.minecraftGroupId(serverId: Int): Long? {
-	val specific = System.getenv("LLM_MINECRAFT_GROUP_ID_$serverId")
-		?.trim()
-		?.toLongOrNull()
-	if (specific != null) {
-		return specific
-	}
-	return System.getenv("LLM_MINECRAFT_GROUP_ID")
-		?.trim()
-		?.toLongOrNull()
 }
 
 internal fun LLMServices.latestUserQuestion(messages: JsonArray): String {

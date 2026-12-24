@@ -355,8 +355,8 @@ class LLMController(
 		@RequestHeader("token", required = false) token: String?,
 		@RequestHeader(HttpHeaders.AUTHORIZATION, required = false) authorization: String?,
 		@RequestHeader("X-Minecraft-Name") minecraftName: String,
-		@RequestHeader("X-Minecraft-Coordinate") minecraftDim: String,
-		@RequestHeader("X-Minecraft-HP") minecraftHP: String,
+		@RequestHeader("X-Minecraft-Coordinate", defaultValue = "") minecraftDim: String,
+		@RequestHeader("X-Minecraft-HP", defaultValue = "") minecraftHP: String,
 		@RequestHeader("X-Request-ID", required = false) requestId: String?,
 		@RequestParam(name = "model", required = false, defaultValue = "fast") model: String = "fast",
 		@RequestBody body: String

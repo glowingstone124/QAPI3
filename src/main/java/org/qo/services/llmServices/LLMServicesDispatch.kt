@@ -124,8 +124,7 @@ internal suspend fun LLMServices.dispatchCompleteMinecraftChat(
 		return LLMNonStreamResult(403, errorJson("account_frozen", "账号已被冻结"))
 	}
 
-	val groupId = minecraftGroupId(serverId)
-	val serverGroupName = groupId?.let { "group:$it" } ?: "minecraft:$serverId"
+	val serverGroupName = "minecraft:$serverId"
 	val principal = LLMPrincipal(
 		user.uid,
 		"$playerName/qq:${user.uid}",
@@ -134,12 +133,11 @@ internal suspend fun LLMServices.dispatchCompleteMinecraftChat(
 		hasAccount = true,
 	)
 	val requester = principal.toRequester(
-		groupId = groupId,
 		groupName = serverGroupName,
-		conversationSource = groupId?.let { LLMSource.QQ.value } ?: LLMSource.MINECRAFT.value,
 		minecraftRelated = LLMServices.MinecraftRelated(
 			minecraftCoordinate,
 			minecraftHP,
+			serverId,
 		)
 	)
 	val provider = providers.current().forMode(model)

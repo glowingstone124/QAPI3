@@ -432,11 +432,19 @@ Body 与 Chat Completions 相同。QQ Bot 固定使用 `none`，不能由用户�
 必需 Header：
 
 - `X-Minecraft-Name`
-- `X-Minecraft-Coordinate`
-- `X-Minecraft-HP`
 - 节点认证：`Authorization` 或 `token`
 
+旧版插件可选传 `X-Minecraft-Coordinate` 和 `X-Minecraft-HP`。新版插件按需查询现场，回复仅发给本人，历史按 `minecraft:<uid>` 保存，不再映射 QQ 群。
+
 Minecraft 请求遵循 Fast / Thinking 档位策略，显式 high/max 参数可提升到 high。
+
+### Minecraft 本人现场查询
+
+仅标准 `SERVER` 节点 1、4 使用 `Authorization` 节点令牌。QAPI 在内存中按请求 ID 和节点匹配，轮询和工具调用需到达同一进程。先更新 QAPI，再重启插件宿主。
+
+- `POST /qo/asking/v1/world/poll` 发送 `{}`，最多等待 20 秒，返回 `{"id":"…","name":"Steve"}` 或空响应体。
+- `POST /qo/asking/v1/world/results` 发送 `{"id":"…","scene":{"food":18}}`。玩家不在线或不可查询时省略 `scene`。超时、重复或错服返回 404。
+- `observe_my_world` 无参数，按登录 UID 查本人主账号。QQ 私聊、Kotshi 普通对话、游戏内可调用。QQ 群禁用。等待上限 5 秒，最多 64 个并发请求，同一玩家最多一个。结果反映执行时的状态，未加载区块附近可能省略目标和生物。现场不进入服况广播，生成的回复仍按私聊历史规则保存。
 
 ### 历史消息归档
 
@@ -490,7 +498,8 @@ Body：
 
 Responses 路径的非流式与 SSE 请求均可调用：
 
-- `get_server_status`
+- `observe_my_world`
+- `get_server_status` 仅返回概览及在线名称，移除玩家坐标和血量。
 - `get_current_date`：查询当前日期和时间，可选传入 IANA 时区，默认使用 `Asia/Shanghai`。
 - `get_player_rankings`
 - `query_metro_lines`

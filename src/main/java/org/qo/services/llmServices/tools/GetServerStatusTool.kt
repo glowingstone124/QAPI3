@@ -1,6 +1,7 @@
 package org.qo.services.llmServices.tools
 
 import com.google.gson.JsonObject
+import com.google.gson.JsonArray
 import org.qo.services.gameStatusService.Status
 import org.qo.services.llmServices.LLMToolContext
 import org.springframework.stereotype.Component
@@ -32,7 +33,18 @@ class GetServerStatusTool(
 		val data = status.downloadAsync(serverId)
 		return ToolSupport.result(id) {
 			addProperty("server_id", serverId)
-			add("status", data.deepCopy())
+			val summary = JsonObject()
+			for (key in listOf("code", "reason", "onlinecount", "totalcount", "mspt", "mspt_3s", "game_time", "timestamp")) {
+				data.get(key)?.takeIf { it.isJsonPrimitive }?.let { summary.add(key, it) }
+			}
+			val players = JsonArray()
+			for (player in data.get("players")?.takeIf { it.isJsonArray }?.asJsonArray ?: JsonArray()) {
+				if (!player.isJsonObject) continue
+				val name = player.asJsonObject.get("name")?.takeIf { it.isJsonPrimitive } ?: continue
+				players.add(JsonObject().apply { add("name", name) })
+			}
+			summary.add("players", players)
+			add("status", summary)
 		}
 	}
 
