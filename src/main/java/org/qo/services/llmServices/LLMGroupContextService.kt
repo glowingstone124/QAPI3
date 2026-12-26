@@ -34,9 +34,9 @@ class LLMGroupContextService() {
 		this.config = config
 	}
 
-	internal suspend fun buildContext(groupId: Long?, includeSavedSummary: Boolean): JsonObject? {
+	internal suspend fun buildContext(groupId: Long?): JsonObject? {
 		if (groupId == null) return null
-		val summary = if (includeSavedSummary && config.summaryEnabled) {
+		val summary = if (config.summaryEnabled) {
 			withContext(Dispatchers.IO) {
 				locks.computeIfAbsent(groupId) { Mutex() }.withLock {
 					state(groupId).summary.takeIf { it.isNotBlank() }
@@ -81,7 +81,6 @@ class LLMGroupContextService() {
 
 	private fun unavailableContext(): JsonObject = JsonObject().apply {
 		addProperty("kind", "group_history_summary_unavailable")
-		addProperty("usage", "call_search_chat_history_if_context_is_needed")
 	}
 
 	private fun readState(groupId: Long): SummaryState? {

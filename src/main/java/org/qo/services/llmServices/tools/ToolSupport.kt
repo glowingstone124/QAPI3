@@ -12,6 +12,18 @@ internal fun JsonObject.stringArgument(name: String): String? = argument(name)?.
 
 internal object ToolSupport {
 	val gson: Gson = GsonBuilder().disableHtmlEscaping().create()
+	private val sensitiveMemoryKeys = listOf("password", "passwd", "token", "secret", "auth", "credential", "id_card", "idcard", "id_number", "idnumber", "api_key", "phone")
+	private val sensitiveMemoryValues = listOf(
+		Regex("(?i)(密码|口令|密钥|token|secret|password|passwd|验证码|身份证|银行卡|手机号|电话|邮箱|email|https?://)"),
+		Regex("""(?i)\b(?:bearer|api[_ -]?key)\s*[:= ]\s*\S+"""),
+		Regex("""(?<!\d)(?:1[3-9]\d{9}|\d{16,19}|\d{17}[Xx])(?!\d)"""),
+		Regex("""[^\s@]{1,64}@[^\s@]{1,253}\.\w+"""),
+	)
+
+	fun isSensitiveMemory(key: String, vararg values: String): Boolean {
+		if (sensitiveMemoryKeys.any { key.contains(it, ignoreCase = true) }) return true
+		return sensitiveMemoryValues.any { pattern -> pattern.containsMatchIn(key) || values.any(pattern::containsMatchIn) }
+	}
 
 	fun result(tool: String, build: JsonObject.() -> Unit): String = gson.toJson(JsonObject().apply {
 		addProperty("tool", tool)

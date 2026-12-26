@@ -382,6 +382,7 @@ class LLMServices(
 		val pricing: LLMModelPricing? = null,
 		val clientTools: JsonArray? = null,
 		val botReplyMessages: Boolean = false,
+		val baseSystemPrompt: String? = null,
 	)
 
 	internal data class LLMRequester(

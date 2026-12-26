@@ -86,3 +86,21 @@ class MyTargetMobTool(observations: ObserveMyWorldTool) : PrivateMinecraftTool(
     observations, "inspect_my_target_mob", "target_mob",
     "查询本人 Minecraft 准星六格内可见非玩家生物的类型、生命和距离。found=false 表示未看到可查询目标。仅限私聊或游戏内。",
 )
+
+@Component
+class MyHotbarTool(observations: ObserveMyWorldTool) : PrivateMinecraftTool(
+    observations, "get_my_hotbar", "hotbar",
+    "查看本人在线 Minecraft 快捷栏第 1 到 9 格的材料和数量，selected 是当前选中的格号，空格省略。不含副手、物品元数据或容器内部。仅限私聊或游戏内。",
+)
+
+@Component
+class MyTargetBlockTool(observations: ObserveMyWorldTool) : PrivateMinecraftTool(
+    observations, "inspect_my_target_block", "target_block",
+    "检查本人准星六格内的方块状态、光照、受电强度和主手工具。requires_correct_tool 表示掉落需要正确工具，preferred_tool 表示主手是否适合，不保证实际掉落。found=false 表示未瞄准方块。仅限私聊或游戏内。",
+)
+
+@Component
+class MyConnectionTool(observations: ObserveMyWorldTool) : PrivateMinecraftTool(
+    observations, "get_my_connection", "connection",
+    "诊断本人在线 Minecraft 卡顿或视距。返回本人延迟 ping_ms、客户端和服务端视距与模拟距离（区块）、当前服平均每刻毫秒 mspt 和一分钟 tps_1m。单次采样不能确定卡顿原因或客户端帧率。仅限私聊或游戏内。",
+)

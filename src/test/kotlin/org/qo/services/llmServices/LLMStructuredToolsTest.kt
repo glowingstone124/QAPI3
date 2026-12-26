@@ -39,10 +39,10 @@ class LLMStructuredToolsTest {
 	fun `memory aliases retain null precedence and trimmed primitive arguments`(): Unit = runBlocking {
 		val memory = Mockito.mock(LLMMemoryService::class.java)
 		val record = LLMMemoryRecord("memory-1", 7, "11", "key", "<note>", "custom", "42", "Alice", 1, 1, null, "semantic", 3)
-		Mockito.`when`(memory.upsertMemory(7, "11", "key", "<note>", " custom ", "42", "Alice", null, null, 3))
+		Mockito.`when`(memory.upsertMemory(7, "11", "key", "<note>", " custom ", "42", "Alice", null, "semantic", 3))
 			.thenReturn(MemoryMutation(record, true))
 		val tool = AddMemoryTool(memory)
-		val args = """{"subject":11,"memory_key":" key ","fact":null,"data":" <note> ","category":" custom "}"""
+		val args = """{"subject":11,"memory_key":" key ","fact":null,"data":" <note> ","category":" custom ","tier":"semantic"}"""
 
 		assertEquals("bad_arguments", execute(tool, args).get("error").asString)
 		Mockito.verifyNoInteractions(memory)
@@ -56,7 +56,26 @@ class LLMStructuredToolsTest {
 		assertEquals("group", saved.get("scope").asString)
 		assertEquals("memory-1", saved.getAsJsonObject("memory").get("id").asString)
 		assertTrue(raw.contains("<note>"))
-		Mockito.verify(memory).upsertMemory(7, "11", "key", "<note>", " custom ", "42", "Alice", null, null, 3)
+		Mockito.verify(memory).upsertMemory(7, "11", "key", "<note>", " custom ", "42", "Alice", null, "semantic", 3)
+	}
+
+	@Test
+	fun `new memory requires an explicit valid tier and rejects sensitive fields before storage`(): Unit = runBlocking {
+		val memory = Mockito.mock(LLMMemoryService::class.java)
+		val tool = AddMemoryTool(memory)
+		val args = JsonParser.parseString("""{"subject":"Alice","memory_key":"drink","fact":"喜欢红茶","category":"preference"}""").asJsonObject
+		assertEquals("bad_arguments", execute(tool, args.toString()).get("error").asString)
+		args.addProperty("tier", "unknown")
+		assertEquals("bad_arguments", execute(tool, args.toString()).get("error").asString)
+		args.addProperty("tier", "episodic")
+		for ((field, secret) in listOf("subject" to "13800138000", "memory_key" to "password", "category" to "验证码",
+			"fact" to "我的密码是 swordfish", "fact" to "alice@example.com", "fact" to "https://example.com/private")) {
+			val sensitive = args.deepCopy().apply { addProperty(field, secret) }
+			val result = execute(tool, sensitive.toString())
+			assertEquals("sensitive_information_rejected", result.get("error").asString)
+			assertFalse(result.toString().contains(secret))
+		}
+		Mockito.verifyNoInteractions(memory)
 	}
 
 	@Test

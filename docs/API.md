@@ -445,10 +445,13 @@ Minecraft 请求遵循 Fast / Thinking 档位策略，显式 high/max 参数可�
 - `POST /qo/asking/v1/world/poll` 发送 `{}`，最多等待 20 秒，返回 `{"id":"…","name":"Steve","scope":"scene"}` 或空响应体。
 - `POST /qo/asking/v1/world/results` 发送 `{"id":"…","scene":{"food":18}}`。玩家不在线或不可查询时省略 `scene`。超时、重复或错服返回 404。
 - `observe_my_world` 可选 `scope`，默认 `scene`，含准星目标方块状态、光照与受电强度。`inventory` 只返回采集时间和按材料名汇总的主背包及快捷栏数量（如 `scene.inventory.STONE`），不含副手、装备、自定义名、物品元数据或容器内部。旧插件返回的普通现场不能用于背包查询。工具按登录 UID 查本人主账号。QQ 私聊、Kotshi 普通对话、游戏内可调用。QQ 群禁用。等待上限 5 秒，最多 64 个并发请求，同一玩家最多一个。结果反映执行时的状态，未加载区块附近可能省略目标和生物。现场不进入服况广播，生成的回复仍按私聊历史规则保存。
-- 下列三个无参数工具沿用上述私聊权限和在线检查。由 QAPI3 固定 poll 的 `scope`，插件返回 `scene.captured_at_ms` 和 `scene[scope]`，不返回坐标、物品自定义名、容器内容或玩家身份。旧版插件不支持时返回不可用。
+- 下列无参数工具沿用上述私聊权限和在线检查。QAPI3 根据工具名固定 poll 的 `scope`，不接受模型指定玩家或节点。插件返回 `scene.captured_at_ms` 和 `scene[scope]`，不返回坐标、物品自定义名、容器内容或玩家身份。旧版插件不支持时返回不可用。
   - `get_my_equipment` 对应 `equipment`，按主副手和护甲槽位返回物品类型、附魔等级及适用的耐久信息，空槽省略。
   - `get_my_condition` 对应 `condition`，含生命、吸收生命、饥饿、饱和度、氧气、着火时间、经验等级和效果。时间单位为游戏刻，效果持续时间 -1 表示无限。
   - `inspect_my_target_mob` 对应 `target_mob`，含准星六格内可见非玩家生物的类型、生命和距离。无可查目标时 `found=false`。
+  - `get_my_hotbar` 对应 `hotbar`。`selected` 为选中格号（1 到 9），`slots` 仅含非空格的 `slot`、`type` 和 `count`，不读副手或其余背包。
+  - `inspect_my_target_block` 对应 `target_block`。检查六格内的准星方块，未命中返回 `found=false`，周围区块未加载时不可用。命中时包含 `target_state`、总光照 `target_light`、天空光 `target_sky_light`、方块光 `target_block_light`、主手 `main_hand`、掉落是否需要正确工具 `requires_correct_tool`、主手是否适用 `preferred_tool`。相邻区块均已加载时还包含受电强度 `target_power`。工具适用性不保证实际掉落。
+  - `get_my_connection` 对应 `connection`。返回本人延迟 `ping_ms`、客户端视距 `client_view_chunks`、服务端视距 `view_chunks`、模拟距离 `simulation_chunks`（距离单位均为区块），以及有有效采样时的当前服平均每刻耗时 `mspt` 和一分钟 `tps_1m`。不包含网络地址或其他玩家信息，不能据此判断客户端帧率。
 
 ### 历史消息归档
 
@@ -477,6 +480,8 @@ Body：
 
 旧 qbot 可以传 `uid`，新客户端应发送 `qquid`。历史消息供对话按需检索。自动提取成员画像默认关闭，可通过 `LLM_PERIODIC_MEMBER_PROFILES_ENABLED=true` 单独启用。
 
+群聊请求不按提问用词决定是否附加摘要。`LLM_GROUP_SUMMARY_ENABLED=true`（默认）时，已有且符合隔离策略的本群事实摘要以最多 240 个估算 token 放入 `group_history.facts`，仅供参考。没有摘要时不触发生成，私聊不附加群摘要。近期消息和引用仍受上下文预算限制。以下按日期生成的管理员群摘要是独立功能。
+
 ### 按需生成群摘要
 
 `POST /qo/asking/v1/chat/history/summary?period=today`
@@ -500,25 +505,29 @@ Body：
 
 ### LLM 内置工具
 
-Responses 路径的非流式与 SSE 请求均可调用：
+普通对话由模型根据当前可用的工具定义和上下文决定是否调用工具，不要求固定的调用前应答。Web 和 QQ 私聊均注入本人游戏现场的访问边界，实际权限仍由服务端校验。Builder 客户端工具模式不注入服务端工具。Responses 路径的非流式与 SSE 请求支持以下内置工具：
 
 - `observe_my_world`
 - `get_my_equipment`
 - `get_my_condition`
 - `inspect_my_target_mob`
+- `get_my_hotbar`
+- `inspect_my_target_block`
+- `get_my_connection`
 - `get_server_status` 仅返回概览及在线名称，移除玩家坐标和血量。
 - `get_current_date`：查询当前日期和时间，可选传入 IANA 时区，默认使用 `Asia/Shanghai`。
 - `get_player_rankings`
 - `query_metro_lines`
 - `search_minecraft_knowledge`
 - `search_chat_history`：按当前群、成员和时间范围检索。多个关键词用空格分隔，结果可附上命中的上下文消息。
-- `add_memory`
+- `add_memory`：由模型选择是否写入明确事实，必传 `subject`、`memory_key`、`fact` 和 `tier`（`core`、`episodic` 或 `semantic`）。可指定 `scope`、`importance` 和 `expires_in_days`。`episodic` 默认 14 天过期。记忆和画像写入工具拒绝疑似凭据、联系方式、证件号码及链接。
 - `search_memory`
 - `forget_memory`
 - `get_member_profile`
 - `upsert_member_profile`
 - `forget_member_profile_field`
 - `get_remain_balance`：查询当前 LLM API 账户的 token 余额。
+- `generate_image`：仅向 QQ 会话提供，Web、Minecraft 和来源不明的请求不提供该工具。
 - `get_user_quota`：查询当前用户的每周 Units、Paid Credits、每周上限、重置时间及账户类型（QO 绑定用户/游客），若为游客还会附带加入 QO 获取更多额度的提示。
 - `set_msg_emoji_like`：为群消息设置表情回应（贴一贴）。`emoji_id` 支持语义名或数字 ID，当前支持 `monkey_head`（128053，🐵）与 `laugh_8`（521，狂笑之八，用于嘲笑、附和等场景）。需配置 `QBOT_ENDPOINT` 与 `QBOT_TOKEN` 指向 qbot。
 
@@ -539,6 +548,7 @@ provider 配置文件默认为 `data/llm/providers.json`，可由 `LLM_PROVIDERS
 - `token` 或 `tokenFile`
 - `contextWindow`
 - `models.<model_id>.model`（发往上游的模型名）
+- `models.<model_id>.conversationStyle`（可选字符串，例如 `"使用自然口语，简短回应。"`）。仅为这个模型配置追加对话风格；省略或留空则不追加，不根据模型名称推断。故障切换时采用备用模型自己的配置，不继承主模型风格。
 - `models.<model_id>.protocol`（`responses` / `chat-completions` / `anthropic` / `google`，无默认值；兼容 `antrophic`、`gemini`）
 - `models.<model_id>.pricing`（该模型的计价）
 - `models.<model_id>.reasoning.defaultEffort` 与 `models.<model_id>.reasoning.maxEffort`（可选值为 `none`、`low`、`medium`、`high`、`max`）

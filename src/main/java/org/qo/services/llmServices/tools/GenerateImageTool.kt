@@ -90,8 +90,7 @@ class GenerateImageTool @Autowired constructor(
 				description = """
 					使用 OpenAI GPT Image 2.6 Flare 或 Sunburst 生成图片；简写模型名 gpt-image-2.6 会映射为 Sunburst，也兼容 GPT-Image-2.5。
 					单次调用图片消耗 25 点额度（优先扣除每周免费额度，不足部分扣除 Paid Credits）。当前仅对 QQ 用户开放。
-					当用户要求画图、作画、绘制插图、设计视觉图片或需要图像展示时自主调用该工具。
-					prompt 参数应当详细描述画面内容，包括画面主体、风格类型（如写实、插画、二次元、赛博朋克等）、色彩基调、光影效果、构图视角等。如用户输入的是中文或简短需求，请将其扩展为生动详细的高质量提示词以达到最佳生成效果。
+					生成的图片由系统发送到当前 QQ 会话。根据返回结果确认发送状态，不在正文中输出原始图片数据。
 				""".trimIndent(),
 				properties = properties,
 				required = listOf("prompt"),

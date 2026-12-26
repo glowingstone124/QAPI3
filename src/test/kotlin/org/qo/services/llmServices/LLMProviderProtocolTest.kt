@@ -46,6 +46,20 @@ class LLMProviderProtocolTest {
 
     private fun provider(root: JsonObject) = root.getAsJsonObject("providers").getAsJsonObject("mixed")
 
+    @Test fun `conversation style is optional and scoped to the configured model id`() {
+        val root = configuration()
+        val models = provider(root).getAsJsonObject("models")
+        val everyday = models.getAsJsonObject("everyday")
+        everyday.addProperty("conversationStyle", "  自然口语  ")
+        val loaded = load(root)
+        assertEquals("自然口语", loaded.modelConfig("fast").conversationStyle)
+        assertNull(loaded.modelConfig("thinking").conversationStyle)
+        everyday.addProperty("conversationStyle", "   ")
+        assertNull(load(root).modelConfig("fast").conversationStyle)
+        everyday.addProperty("conversationStyle", true)
+        assertFailsWith<IllegalArgumentException> { load(root) }
+    }
+
     @Test fun `each preset selects its own protocol even with the same upstream model`() {
         val loaded = load(configuration())
         assertEquals(LLMProtocol.CHAT_COMPLETIONS, loaded.protocol("fast"))

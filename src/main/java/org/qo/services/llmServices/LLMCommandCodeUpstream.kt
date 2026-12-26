@@ -210,8 +210,12 @@ internal fun LLMServices.commandCodeFallbackRequest(
 	val selected = fallback.forMode(request.preset)
 	val model = selected.modelName(request.preset)
 		?: throw IllegalArgumentException("Fallback provider has no '${request.preset}' model")
+	val modelConfig = selected.modelConfig(request.preset)
 	val body = JsonParser.parseString(request.body).asJsonObject.apply {
 		addProperty("model", model)
+		request.baseSystemPrompt?.let { base ->
+			getAsJsonArray("messages").first().asJsonObject.addProperty("content", modelConfig.systemPrompt(base))
+		}
 		remove("thinking")
 		remove("reasoning_effort")
 		if (selected.protocol(request.preset) == LLMProtocol.CHAT_COMPLETIONS) {
@@ -225,7 +229,7 @@ internal fun LLMServices.commandCodeFallbackRequest(
 	return request.copy(
 		model = model,
 		body = body.toString(),
-		pricing = selected.modelConfig(request.preset).pricing?.at(java.time.Instant.now())
+		pricing = modelConfig.pricing?.at(java.time.Instant.now())
 	)
 }
 

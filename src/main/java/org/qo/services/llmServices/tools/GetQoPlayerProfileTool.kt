@@ -16,7 +16,7 @@ class GetQoPlayerProfileTool(
     override val id = "get_qo_player_profile"
     override val definition = ToolSupport.functionTool(
         name = id,
-        description = "按 Minecraft 用户名确认 QO 玩家是否存在。用户要求查看玩家卡或玩家资料时必须先调用；只有 found=true 才能输出 qo-player-card。",
+        description = "按 Minecraft 用户名确认 QO 玩家是否存在。只有 found=true 的结果可用于展示 qo-player-card。",
         properties = linkedMapOf(
             "username" to ToolSupport.property(
                 type = "string",

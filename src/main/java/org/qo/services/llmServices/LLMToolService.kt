@@ -34,6 +34,9 @@ class LLMToolService(
 			"get_my_equipment",
 			"get_my_condition",
 			"inspect_my_target_mob",
+			"get_my_hotbar",
+			"inspect_my_target_block",
+			"get_my_connection",
 			"get_current_date",
 			"get_player_rankings",
 			"query_metro_lines",
@@ -58,7 +61,7 @@ class LLMToolService(
 	fun usesRemoteSearch(): Boolean = true
 
 	fun definitions(excludedIds: Set<String> = emptySet(), source: String? = null): JsonArray = JsonArray().apply {
-		val effectiveExcluded = if (source != null && source != LLMSource.QQ.value) {
+		val effectiveExcluded = if (source != LLMSource.QQ.value) {
 			excludedIds + "generate_image"
 		} else {
 			excludedIds
@@ -125,7 +128,8 @@ class LLMToolService(
 			error = runCatching { parsed?.get("error")?.asString }.getOrNull() ?: "unknown",
 			message = runCatching { parsed?.get("message")?.asString }.getOrNull() ?: "工具执行失败",
 			tool = name,
-			details = linkedMapOf("arguments" to (rawArguments ?: "{}"), "result" to result),
+			details = if (name == "add_memory" || name == "upsert_member_profile") mapOf("result" to result)
+				else linkedMapOf("arguments" to (rawArguments ?: "{}"), "result" to result),
 		)
 	}
 

@@ -15,7 +15,10 @@ import org.qo.db.repository.UserDbRepository
 import org.qo.services.gameStatusService.Status
 import org.qo.services.llmServices.tools.ObserveMyWorldTool
 import org.qo.services.llmServices.tools.MyConditionTool
+import org.qo.services.llmServices.tools.MyConnectionTool
 import org.qo.services.llmServices.tools.MyEquipmentTool
+import org.qo.services.llmServices.tools.MyHotbarTool
+import org.qo.services.llmServices.tools.MyTargetBlockTool
 import org.qo.services.llmServices.tools.MyTargetMobTool
 import org.springframework.http.MediaType
 import org.springframework.test.web.reactive.server.WebTestClient
@@ -72,11 +75,19 @@ class WorldObservationTest {
         Mockito.`when`(status.statusMap).thenReturn(ConcurrentHashMap(mapOf(4 to snapshot)))
         val world = WorldObservation()
         val observations = ObserveMyWorldTool(users, status, world)
-        val tools = mapOf(MyEquipmentTool(observations) to "equipment", MyConditionTool(observations) to "condition",
-            MyTargetMobTool(observations) to "target_mob")
+        val tools = mapOf(
+            MyEquipmentTool(observations) to "equipment",
+            MyConditionTool(observations) to "condition",
+            MyTargetMobTool(observations) to "target_mob",
+            MyHotbarTool(observations) to "hotbar",
+            MyTargetBlockTool(observations) to "target_block",
+            MyConnectionTool(observations) to "connection",
+        )
         val args = JsonParser.parseString("""{"name":"Alex","scope":"inventory"}""").asJsonObject
         for ((tool, scope) in tools) {
             assertContains(tool.execute(args, LLMToolContext(123, "42", "Alex", source = "qq")), "private_only")
+            assertContains(tool.execute(args, LLMToolContext(null, "42", "Alex", source = "minecraft", minecraftServerId = 5)), "offline")
+            assertContains(tool.execute(args, LLMToolContext(null, "77", "Alex", source = "web")), "account_required")
             for (source in listOf("minecraft", "qq", "web")) {
                 val slot = if (source == "minecraft") 1 else 4
                 val context = LLMToolContext(null, "42", "Alex", source = source, minecraftServerId = 1)
@@ -94,6 +105,10 @@ class WorldObservationTest {
             val query = assertNotNull(withTimeout(1500) { world.poll(1) })
             assertTrue(world.complete(1, query.id, JsonObject().apply { addProperty("x", 123) }))
             assertNull(pending.await())
+            val ordinary = async { world.observe(1, "Steve") }
+            val ordinaryQuery = assertNotNull(withTimeout(1500) { world.poll(1) })
+            assertTrue(world.complete(1, ordinaryQuery.id, JsonObject().apply { add(scope, JsonObject()) }))
+            assertNull(ordinary.await())
         }
     }
 

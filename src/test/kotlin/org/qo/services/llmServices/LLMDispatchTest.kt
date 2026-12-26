@@ -39,6 +39,65 @@ class LLMDispatchTest {
 	@TempDir lateinit var tempDir: Path
 	private val body = """{"messages":[{"role":"user","content":"hello"}],"group_context":[]}"""
 
+	private fun systemText(request: String): String = JsonParser.parseString(request).asJsonObject
+		.getAsJsonArray("messages").first().asJsonObject.get("content").asString
+
+	@Test
+	fun `private boundaries reach web and QQ independently of QQ style and image requests`() = runBlocking {
+		for (source in LLMSource.entries) fixture().use { fixture ->
+			Mockito.`when`(fixture.service.toolService.enabled()).thenReturn(true)
+			Mockito.`when`(fixture.service.ultraBriefQqUids).thenReturn(setOf(42L))
+			val request = """{"messages":[{"role":"user","content":"帮我画一张图"}],"group_context":[],"enable-markdown":true,"qbot_reply_format":"messages_v1"}"""
+			assertEquals(200, fixture.dispatch(source, request).status)
+			val prompt = systemText(fixture.upstreamBodies.single())
+			assertTrue(prompt.contains("工具使用边界"))
+			assertEquals(source != LLMSource.MINECRAFT, prompt.contains("私聊中仅可按需查询当前用户本人的游戏现场"))
+			assertEquals(source == LLMSource.QQ, prompt.contains("只用一句自然的话回答"))
+			assertFalse(prompt.contains("generate_image"))
+			assertFalse(prompt.contains("再触发工具调用"))
+		}
+	}
+
+	@Test
+	fun `group summary is reference data for any wording rather than a keyword trigger`() = runBlocking {
+		Files.writeString(tempDir.resolve("100.json"), """{"summary":"车站的临时约定","policy_version":3}""")
+		fixture().use { fixture ->
+			val service = fixture.service
+			Mockito.`when`(service.groupContextService).thenReturn(LLMGroupContextService(LLMGroupContextService.Config(tempDir, true)))
+			Mockito.`when`(service.chatHistoryService.search(100L, "", limit = 8)).thenReturn(emptyList())
+			val requester = LLMServices.LLMRequester(42, "Alice", "qq", groupId = 100)
+			val provider = service.providers.current().forMode("fast")
+			for (question in listOf("那就按那个来吧", "昨天说过什么？", "What did we decide?")) {
+				val normalized = service.normalizeRequest(body.replace("hello", question), false, requester, "fast", provider)
+				val messages = JsonParser.parseString(normalized.body).asJsonObject.getAsJsonArray("messages")
+				assertTrue(messages.last().toString().contains("车站的临时约定"))
+				assertFalse(systemText(normalized.body).contains("车站的临时约定"))
+				assertFalse(systemText(normalized.body).contains("私聊中仅可"))
+			}
+		}
+	}
+
+	@Test
+	fun `model name cannot inject a persona and failover replaces only the configured style`() = runBlocking {
+		fixture().use { fixture ->
+			val service = fixture.service
+			val original = service.providers.current().forMode("fast")
+			fun provider(style: String?) = original.copy(models = original.models.mapValues { (_, config) ->
+				config.copy(model = "Luna-DeepSeek", conversationStyle = style)
+			})
+			val requester = LLMServices.LLMRequester(42, "Alice", "web")
+			val plain = service.normalizeRequest(body, false, requester, "fast", provider(null))
+			val base = systemText(plain.body)
+			assertFalse(base.contains("Luna"))
+			assertFalse(base.contains("DeepSeek"))
+			val primary = service.normalizeRequest(body, false, requester, "fast", provider("主模型风格"))
+			assertEquals("主模型风格\n\n$base", systemText(primary.body))
+			val backup = service.commandCodeFallbackRequest(primary, provider("备用风格"))
+			assertEquals("备用风格\n\n$base", systemText(backup.body))
+			assertEquals(base, systemText(service.commandCodeFallbackRequest(backup, provider(null)).body))
+		}
+	}
+
 	@Test
 	fun `all three entry points settle usage publish the public model and record history`() = runBlocking {
 		for (source in LLMSource.entries) {

@@ -72,7 +72,7 @@ internal suspend fun LLMServices.normalizeRequest(
 		?: requester?.messageId?.let { "onebot:$it" }
 	val quotedSourceId = consumeQBotSourceId(obj, "qbot_reply_source_id", requester)
 	val groupId = requester?.groupId
-	val preparedGroupContext = groupContextService.buildContext(groupId, asksAboutGroupHistory(userQuestion))
+	val preparedGroupContext = groupContextService.buildContext(groupId)
 	val recentGroupMessages = if (groupId != null && requester.source == LLMSource.QQ.value) {
 		try {
 			val quoted = quotedSourceId?.let { chatHistoryService.quotedContext(groupId, it) }.orEmpty()
@@ -110,11 +110,14 @@ internal suspend fun LLMServices.normalizeRequest(
 		requester,
 		groupConversationContext,
 		memberProfileContext,
-		resolvedModel,
 		enableMarkdown,
 		botReplyMessages,
 		groupImages,
+		usesClientTools = clientTools != null,
 	)
+	val systemMessage = enrichedTurn.messages.first().asJsonObject
+	val baseSystemPrompt = systemMessage.get("content").asString
+	systemMessage.addProperty("content", modelConfig.systemPrompt(baseSystemPrompt))
 	if (clientTools != null) {
 		// Keep native assistant/tool-result pairs intact; never truncate a tool chain.
 		val compacted = compactClientToolMessages(enrichedTurn.messages, clientTools, provider.contextWindow)
@@ -131,15 +134,12 @@ internal suspend fun LLMServices.normalizeRequest(
 		currentUserText = userQuestion,
 		enableMarkdown = enableMarkdown,
 		reasoningEffort = reasoningEffort,
-		pricing = provider.modelConfig(model).pricing?.at(java.time.Instant.now()),
+		pricing = modelConfig.pricing?.at(java.time.Instant.now()),
 		clientTools = clientTools,
 		botReplyMessages = botReplyMessages,
+		baseSystemPrompt = baseSystemPrompt,
 	)
 }
-
-private val groupHistoryQuestion = Regex("之前|上次|昨天|前天|以前|聊过|说过|提过|讨论过|历史记录|earlier|yesterday|last time", RegexOption.IGNORE_CASE)
-
-private fun asksAboutGroupHistory(question: String): Boolean = groupHistoryQuestion.containsMatchIn(question)
 
 private fun consumeQBotSourceId(obj: JsonObject, key: String, requester: LLMServices.LLMRequester?): String? {
 	val value = obj.remove(key)?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString
@@ -167,14 +167,14 @@ internal suspend fun LLMServices.enrichMessages(
 	requester: LLMServices.LLMRequester?,
 	groupContext: JsonObject?,
 	memberProfileContext: String?,
-	model: String,
 	enableMarkdown: Boolean,
 	botReplyMessages: Boolean = false,
 	groupImages: LLMGroupImages? = null,
+	usesClientTools: Boolean = false,
 ): LLMPromptCacheLayout.CurrentTurn {
 	val enriched = JsonArray()
 	val userQuestion = latestUserQuestion(messages)
-	val isWeb = requester?.source == "web"
+	val isWeb = requester?.source == LLMSource.WEB.value
 	val stableContextParts = mutableListOf<String>()
 	val serverMetadataParts = mutableListOf<String>()
 	val referenceContextParts = mutableListOf<String>()
@@ -182,23 +182,25 @@ internal suspend fun LLMServices.enrichMessages(
 	if (basicPrompt.isNotBlank()) {
 		stableContextParts.add(basicPrompt)
 	}
-	modelConversationAdapter(model)?.let(stableContextParts::add)
-	if (toolService.enabled()) {
+	if (usesClientTools || toolService.enabled()) {
 		stableContextParts.add(LLMToolInstructions.systemRules)
 	}
-	if (requester != null) {
+	if (requester != null && !usesClientTools) {
 		stableContextParts.add(webSearchRules(includeLinks = isWeb))
 	}
 	stableContextParts.add(LLMServices.hardOutputRules(enableMarkdown, isWeb))
 	val groupConversation = groupContext != null || requester?.groupId != null
 	if (groupConversation && !isWeb) stableContextParts.add(LLMGroupChatPolicy.systemRules)
-	if (!isWeb && requester?.source == LLMSource.QQ.value && requester.groupId == null) {
-		stableContextParts.add("当前处于 1对1 私聊场景。以自然亲切、专属针对当前用户的聊天语气回应，无需多人群聊防串味限制。")
+	if (requester?.source == LLMSource.QQ.value) {
+		if (requester.groupId == null) {
+			stableContextParts.add("当前处于 1对1 私聊场景。以自然亲切、专属针对当前用户的聊天语气回应，无需多人群聊防串味限制。")
+		}
+		if (requester.uid in ultraBriefQqUids) stableContextParts.add("当前用户需要只用一句自然的话回答。")
 	}
 	if (botReplyMessages && requester?.source == LLMSource.QQ.value) stableContextParts.add(LLMBotReplyFormat.systemRules)
 	if (groupImages?.metadata()?.size()?.let { it > 0 } == true) stableContextParts.add(LLMGroupImages.systemRules)
+	requester?.let { requesterSpecificRules(it)?.let(stableContextParts::add) }
 	requester?.takeIf { !isWeb }?.let { currentRequester ->
-		requesterSpecificRules(currentRequester)?.let(stableContextParts::add)
 		buildMinecraftRelatedContext(currentRequester.minecraftRelated)?.let { minecraftContext ->
 			serverMetadataParts.add(minecraftContext)
 		}
@@ -242,24 +244,10 @@ internal suspend fun LLMServices.enrichMessages(
 }
 
 internal fun LLMServices.requesterSpecificRules(requester: LLMServices.LLMRequester): String? = when {
-	requester.uid in ultraBriefQqUids ->
-		"当前用户需要只用一句自然的话回答。"
 	requester.source in setOf(LLMSource.QQ.value, LLMSource.WEB.value) && requester.groupId == null ->
-		"私聊仅可通过 observe_my_world、get_my_equipment、get_my_condition、inspect_my_target_mob 查询本人在线现场。不得提及、检索、推断或泄露其他 QO 内部资料、规则、账号、状态、指令或群聊历史。"
+		"私聊中仅可按需查询当前用户本人的游戏现场。不得提及、检索、推断或泄露其他 QO 内部资料、规则、账号、状态、指令或群聊历史。"
 	requester.source != LLMSource.MINECRAFT.value && qoGroupId != null && requester.groupId != qoGroupId ->
 		"本条消息不来自 QO 唯一官方群。不要提及、检索、推断或泄露 QO 服务器的内部资料、规则、账号、状态、指令或群聊历史；普通知识和日常聊天仍可正常回答。"
-	else -> null
-}
-
-internal fun LLMServices.modelConversationAdapter(model: String): String? = when {
-	model.contains("luna", ignoreCase = true) ->
-		"""
-		Luna 对话适配：保持真实群聊感。简单问题直接回应，不要自动整理成报告、列表或说明书；先判断对方是在提问、吐槽、开玩笑还是接话，再选择语气。允许短句和自然停顿，不要每次都先确认需求或复述问题。掌握画像时自然调整表达，不要刻意强调记得对方。
-		""".trimIndent()
-	model.contains("deepseek", ignoreCase = true) ->
-		"""
-		DeepSeek 对话适配：保持自然口语。角色感应来自措辞和反应方式，不要频繁复述东方设定。
-		""".trimIndent()
 	else -> null
 }
 

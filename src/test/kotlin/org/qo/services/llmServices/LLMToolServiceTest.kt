@@ -17,6 +17,9 @@ class LLMToolServiceTest {
 		"get_my_equipment",
 		"get_my_condition",
 		"inspect_my_target_mob",
+		"get_my_hotbar",
+		"inspect_my_target_block",
+		"get_my_connection",
 		"get_current_date",
 		"get_player_rankings",
 		"query_metro_lines",
@@ -87,8 +90,10 @@ class LLMToolServiceTest {
 
 	@Test
 	fun `generate_image is excluded from definitions for non-qq source`() = runBlocking {
+		assertEquals(false, service.definitions().any { it.asJsonObject.getAsJsonObject("function").get("name").asString == "generate_image" })
 		val webNames = service.definitions(source = "web").map { it.asJsonObject.getAsJsonObject("function").get("name").asString }
 		assertEquals(false, "generate_image" in webNames)
+		assertEquals(true, webNames.containsAll(listOf("get_my_hotbar", "inspect_my_target_block", "get_my_connection")))
 
 		val minecraftNames = service.definitions(source = "minecraft").map { it.asJsonObject.getAsJsonObject("function").get("name").asString }
 		assertEquals(false, "generate_image" in minecraftNames)

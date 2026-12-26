@@ -36,8 +36,8 @@ class UpsertMemberProfileTool(
 		if (fieldKey.isBlank() || value.isBlank()) {
 			return ToolSupport.errorResult("bad_arguments", "field_key 和 value 不能为空")
 		}
-		if (isSensitive(fieldKey, value)) {
-			return ToolSupport.errorResult("sensitive_information_rejected", "禁止保存密码、密钥、身份证号或银行卡号等敏感信息")
+		if (ToolSupport.isSensitiveMemory(fieldKey, value)) {
+			return ToolSupport.errorResult("sensitive_information_rejected", "禁止保存敏感信息、联系方式或链接")
 		}
 		val category = LLMGroupChatPolicy.EXPLICIT_USER_PROFILE_CATEGORY
 		val requestedScope = args.stringArgument("scope")?.lowercase()
@@ -67,23 +67,5 @@ class UpsertMemberProfileTool(
 			addProperty("profile_id", mutation.profile.profileId)
 			add("field", ToolSupport.gson.toJsonTree(mutation.field))
 		}
-	}
-
-	private fun isSensitive(fieldKey: String, value: String): Boolean {
-		val keyLower = fieldKey.lowercase()
-		if (listOf("password", "passwd", "token", "secret", "auth", "credential", "id_card", "idcard", "id_number", "idnumber").any { keyLower.contains(it) }) {
-			return true
-		}
-		val valLower = value.lowercase()
-		if (Regex("""\b(password|token|bearer|secret)\s*[:=]\s*\S+""", RegexOption.IGNORE_CASE).containsMatchIn(valLower)) {
-			return true
-		}
-		if (Regex("""\b\d{17}[\dXx]\b""").containsMatchIn(value)) {
-			return true
-		}
-		if (Regex("""\b\d{16,19}\b""").containsMatchIn(value)) {
-			return true
-		}
-		return false
 	}
 }

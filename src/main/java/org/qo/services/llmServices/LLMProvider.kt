@@ -48,7 +48,11 @@ data class LLMModelConfig(
 	val pricing: LLMModelPricing? = null,
 	val defaultReasoningEffort: LLMReasoningEffort? = null,
 	val maxReasoningEffort: LLMReasoningEffort? = null,
-)
+	val conversationStyle: String? = null,
+) {
+	internal fun systemPrompt(base: String): String =
+		if (conversationStyle.isNullOrBlank()) base else "$conversationStyle\n\n$base"
+}
 
 data class LLMProviderModelBinding(
 	val provider: String,
@@ -446,6 +450,12 @@ data class LLMProvider(
 				}
 				val thinkingMode = obj.get("thinkingMode")?.asString ?: "enabled"
 				require(thinkingMode in setOf("enabled", "adaptive", "disabled")) { "Invalid thinkingMode for '$providerName/$modelId'" }
+				val conversationStyle = obj.get("conversationStyle")?.takeUnless { it.isJsonNull }?.let { style ->
+					require(style.isJsonPrimitive && style.asJsonPrimitive.isString) {
+						"conversationStyle must be a string for '$providerName/$modelId'"
+					}
+					style.asString.trim().ifBlank { null }
+				}
 				val reasoning = obj.getAsJsonObject("reasoning")
 				val defaultEffort = reasoning?.get("defaultEffort")?.asString?.let(::parseReasoningEffort)
 				val maxEffort = reasoning?.get("maxEffort")?.asString?.let(::parseReasoningEffort)
@@ -459,6 +469,7 @@ data class LLMProvider(
 					pricing = obj.getAsJsonObject("pricing")?.let(LLMModelPricing::fromJson),
 					defaultReasoningEffort = defaultEffort,
 					maxReasoningEffort = maxEffort,
+					conversationStyle = conversationStyle,
 				)
 			}
 			return parsedModels

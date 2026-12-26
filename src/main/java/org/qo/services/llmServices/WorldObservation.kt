@@ -24,11 +24,12 @@ class WorldObservation {
         var claimed = false
     }
 
-    private val detailScopes = setOf("inventory", "condition", "equipment", "target_mob")
+    private val detailScopes = setOf("inventory", "condition", "equipment", "target_mob", "hotbar", "target_block", "connection")
     private val pending = linkedMapOf<String, Pending>()
     private val revision = MutableStateFlow(0L)
 
     suspend fun observe(server: Int, name: String, scope: String = "scene"): JsonObject? {
+        if (server !in setOf(1, 4) || (scope != "scene" && scope !in detailScopes)) return null
         val query = Query(UUID.randomUUID().toString(), name, scope)
         val request = Pending(server, query)
         synchronized(pending) {
